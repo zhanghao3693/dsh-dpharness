@@ -3021,6 +3021,14 @@ globalThis.fetch = hubFetchHere;
 
 /* --- 攻略视图与打赏（2026-11-27，PRD-dsh严选插件-站内攻略内嵌）--- */
 check(
+  "client: 每日推荐把 body 提到 JoinCard 之前（推荐内容是主角，不被社群卡挤下去）",
+  /\.\.\.\(isDaily \? body : \[\]\),[\s\S]{0,260}h\(JoinCard, \{ key: "join" \}\)/.test(clientSource),
+);
+check(
+  "client: 每日推荐无有效条目时不渲染页脚广告（判据复用 resolveDailyPick）",
+  /!\(isDaily && !resolveDailyPick\(best, dailyPick, dateKey\)\.picked\)[\s\S]{0,180}ad-footer/.test(clientSource),
+);
+check(
   "client: 7 个视图在页签与浮窗两处都注册（同一功能两处不能漏）",
   (clientSource.match(/value: "articles", label: t\("section\.articles"\)/g) || []).length === 2,
   String((clientSource.match(/value: "articles", label: t\("section\.articles"\)/g) || []).length),
