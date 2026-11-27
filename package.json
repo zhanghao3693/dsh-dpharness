@@ -63,6 +63,8 @@
     "lib/changelog.js",
     "lib/client.js",
     "lib/usage.js",
+    "lib/md.js",
+    "lib/tip-const.js",
     "README.md",
     "cordis.patch.yml"],
   "keywords": [

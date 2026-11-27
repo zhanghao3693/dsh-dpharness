@@ -113,6 +113,49 @@ function check(name, cond, detail) {
   }
 }
 
+// --------------------------------------------------- 文章与打赏（2026-11-27）
+{
+  const longSlug = "dsh-deepseek-web-long-slug-name-1234567890"; // 41 字符
+  const p = buildTrackPayload({
+    event: "plugin_hub",
+    detail: { action: "article_open", slug: longSlug },
+    visitorId: "htest12345678",
+  });
+  check("article_open: type 仍是 plugin_hub", p.type === "plugin_hub", p.type);
+  check("article_open: 完整 slug 进 value（不被截断）", p.value.includes("slug=" + longSlug), p.value);
+  check("article_open: v= 留在末尾（覆盖率判据），slug 在它之前", p.value.indexOf("slug=") < p.value.indexOf("v="), p.value);
+  check("article_open: c= 在 v= 之前", p.value.indexOf("c=") < p.value.indexOf("v="), p.value);
+}
+{
+  const p = buildTrackPayload({
+    event: "plugin_hub",
+    detail: { action: "article_copy", slug: "tts-bridge-216" },
+    visitorId: "htest12345678",
+  });
+  check("article_copy: 与 copy_install 不是同一 type", p.type === "plugin_hub" && p.value.includes("article_copy"), p.value);
+  check("article_copy: value 不含命令原文（不会混进安装意愿分子）", !/cmd=/.test(p.value), p.value);
+}
+{
+  const p = buildTrackPayload({
+    event: "tip_click",
+    detail: { refPath: "/articles/tts-bridge-216", variant: "dsh-plugin", fen: 100 },
+    visitorId: "htest12345678",
+  });
+  check("tip_click: type 是站点白名单已有的 tip_click", p.type === "tip_click", p.type);
+  check("tip_click: ref= 指向文章（不是插件自身路径）", p.value.includes("ref=/articles/tts-bridge-216"), p.value);
+  check("tip_click: src=dsh-plugin 来源段存在", p.value.includes("src=dsh-plugin"), p.value);
+  check("tip_click: fen 进 value", p.value.includes("fen=100"), p.value);
+  check("tip_click: src= 与 v= 是两个不同段（不覆盖版本判据）", /src=dsh-plugin/.test(p.value) && /v=0\.\d+\.\d+/.test(p.value), p.value);
+}
+{
+  const bad = buildTrackPayload({
+    event: "plugin_hub",
+    detail: { action: "article_open", slug: "/cli" },
+    visitorId: "htest12345678",
+  });
+  check("非法 slug 不进 value（11-13 /cli 返 400 的同类防护）", !bad.value.includes("slug=/cli"), bad.value);
+}
+
 // ------------------------------------------------------------------ 汇总
 console.log(`\n通过 ${pass}/${pass + failures.length}`);
 if (failures.length) {

@@ -55,6 +55,8 @@ let pluginAdsUpstream = {
   ts: 1700000000000,
 };
 const npmVersions = new Map();
+/** 打赏下单转发的请求体（2026-11-27，用于断言 refPath 强制生成） */
+const tipUpstreamCalls = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, options) => {
   sent.push({ url: String(url), options });
@@ -373,6 +375,38 @@ globalThis.fetch = async (url, options) => {
       }),
     };
   }
+  /* 站内攻略（2026-11-27）：列表给一条 usage + 一条 column（host 必须滤掉 column），
+     正文给带代码块的 contentMd（host 侧解析成 blocks）。 */
+  if (String(url).includes("/api/articles?kind=usage")) {
+    return { ok: true, status: 200, json: async () => ({ items: [
+      { slug: "tts-bridge-216", title: "语音桥", summary: "怎么用", kind: "usage", publishedAt: "2026-11-13T00:00:00Z", plugin: { fullName: "a/tts-bridge" } },
+      { slug: "column-x", title: "专栏", summary: "不算攻略", kind: "column", publishedAt: "2026-11-13T00:00:00Z", plugin: null },
+    ] }) };
+  }
+  if (String(url).includes("/api/articles/tts-bridge-216")) {
+    return { ok: true, status: 200, json: async () => ({
+      slug: "tts-bridge-216", title: "语音桥", summary: "怎么用", kind: "usage",
+      publishedAt: "2026-11-13T00:00:00Z", pluginFullName: "a/tts-bridge",
+      contentMd: "## 安装\n\n```bash\ndsh plugin add a/tts-bridge\n```\n\n- 第一步\n",
+    }) };
+  }
+  if (String(url).includes("/api/articles/")) {
+    return { ok: false, status: 404, json: async () => ({ error: "article not found" }) };
+  }
+  /* 打赏（2026-11-27）：下单/查单/二维码三条上游。 */
+  if (String(url).includes("/api/tip?no=")) {
+    return { ok: true, status: 200, json: async () => ({ status: "paying", amountFen: 100 }) };
+  }
+  if (String(url).includes("/api/tip")) {
+    tipUpstreamCalls.push(JSON.parse(String((options && options.body) || "{}")));
+    return { ok: true, status: 200, json: async () => ({
+      outTradeNo: "DPH20261127ABCDEFGHIJ", mode: "qrcode",
+      payload: "weixin://wxpay/bizpayurl?pr=TEST", expireAt: new Date().toISOString(),
+    }) };
+  }
+  if (String(url).includes("/qr?url=")) {
+    return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer };
+  }
   return { ok: true, status: 200, json: async () => ({ ok: true }) };
 };
 
@@ -395,7 +429,7 @@ check("host: package.json 版本与代码常量一致", pkgVersion === host.VERS
    而 404 在界面上只表现为"取数失败"，不加这个闸就只能靠用户撞。
    新增路由时必须同步改这里。 */
 /* 2026-11-18：招商物料新增 /api/dpharness/plugin-ads（第十五条）。 */
-check("host: 注册十六条路由", Object.keys(routes).length === 16, Object.keys(routes).join(", "));
+check("host: 注册二十一条路由（16 原有 + 文章 2 + 打赏 3）", Object.keys(routes).length === 21, Object.keys(routes).join(", "));
 
 /* --- Electron 桌面宿主：CLI 定位与 profile 判定 ---
    2026-09-30 用户实测：桌面版下每次安装都失败，错误是
@@ -965,7 +999,7 @@ routes["/api/dpharness/meta"]({ method: "GET", url: "/api/dpharness/meta" }, met
 /* 2026-11-18：新增 daily-pick、plugin-ads 后由十二条变十四条。
    注意 meta 的 routes 数组历来不含 /api/dpharness/board（既有偏差，不在本次范围），
    故条数比 host 的 routes 对象少一条。 */
-check("meta: 列出十四条路由", metaRoutes.out.body.routes.length === 14, JSON.stringify(metaRoutes.out.body.routes));
+check("meta: 列出十九条路由（14 原有 + 文章 2 + 打赏 3）", metaRoutes.out.body.routes.length === 19, JSON.stringify(metaRoutes.out.body.routes));
 
 check("meta: 带 profile", typeof metaRoutes.out.body.profile === "string", metaRoutes.out.body.profile);
 check("meta: 带进程启动时间（判重启的基准）", Number.isFinite(metaRoutes.out.body.startedAt) && metaRoutes.out.body.startedAt <= Date.now(), String(metaRoutes.out.body.startedAt));
@@ -2464,6 +2498,43 @@ check(
 /* --- v0.6.0：使用频次与保留价值（引擎行为 + 客户端接线） -------------------------
    阈值与归属表按设计方案 v0.1 的拍板值钉死；真实会话只做「不抛错、可解帧」冒烟，
    不把断言绑死在本机会话数据上（换台机器跑也应当通过）。 */
+/* --- 文章 Markdown 解析（2026-11-27，从小程序 utils/md.js 移植） ---
+   纯函数、零依赖；块类型分布必须与小程序 scripts/test-md.mjs 的基准一致。 */
+const articleMd = await import("./lib/md.js");
+const mdSample = [
+  "## 安装",
+  "",
+  "用下面的命令装：",
+  "",
+  "```bash",
+  "dsh plugin add zhanghao3693/dsh-dpharness",
+  "```",
+  "",
+  "- 第一项",
+  "- 第二项",
+  "",
+  "1. 步骤一",
+  "2. 步骤二",
+  "",
+  "> 注意：装完要重启 dsh。",
+  "",
+  "| 渠道 | 费率 |",
+  "|---|---|",
+  "| 微信 | 1% |",
+  "",
+  "**粗体**与[链接](https://dpharness.com)降级为纯文字。",
+  "",
+  "---",
+].join("\n");
+const mdBlocks = articleMd.parse(mdSample);
+check("md: 块类型序列与小程序基准一致", mdBlocks.map((b) => b.t).join(",") === "h2,p,code,ul,ol,quote,table,p,hr", mdBlocks.map((b) => b.t).join(","));
+check("md: 代码块保留原文（安装命令不能丢）", mdBlocks.find((b) => b.t === "code").text.includes("dsh plugin add"));
+check("md: 表格解析出表头与行", mdBlocks.find((b) => b.t === "table").headers.join(",") === "渠道,费率" && mdBlocks.find((b) => b.t === "table").rows.length === 1);
+check("md: 行内样式降级纯文字、链接留锚文本", mdBlocks.filter((b) => b.t === "p").map((b) => b.text).join(" ").includes("粗体与链接"));
+check("md: 图片整段丢弃", !articleMd.parse("![图](https://x/y.png)\n\n正文").some((b) => b.t === "p" && b.text.includes("图")));
+check("md: 未闭合围栏代码块不抛错", articleMd.parse("```js\nconst a = 1;").some((b) => b.t === "code"));
+check("md: null / 空串输入不抛错", articleMd.parse(null).length === 0 && articleMd.parse("").length === 0);
+
 const usageMod = await import("./lib/usage.js");
 check(
   "usage: 工具归属（前缀 / 精确 / 通道 / 未知）",
@@ -2822,6 +2893,153 @@ check(
 check(
   "client: 窄屏命令条改真横排（<900px 整行卡片不再出现半屏宽的巨型按钮）",
   /@media \(max-width:900px\)\{\.dph_cmdbarCol\{display:flex/.test(clientSource),
+);
+
+/* --- 攻略与打赏路由端到端（2026-11-27）---
+   此时 globalThis.fetch 已被客户端测试替换成只认 hub 路由的 mock；
+   这里临时包一层处理文章/tip 上游，其他 URL 委托回去，不干扰既有断言。 */
+const hubFetchHere = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  const u = String(url);
+  if (u.includes("/api/articles?kind=usage")) {
+    return { ok: true, status: 200, json: async () => ({ items: [
+      { slug: "tts-bridge-216", title: "语音桥", summary: "怎么用", kind: "usage", publishedAt: "2026-11-13T00:00:00Z", plugin: { fullName: "a/tts-bridge" } },
+      { slug: "column-x", title: "专栏", summary: "不算攻略", kind: "column", publishedAt: "2026-11-13T00:00:00Z", plugin: null },
+    ] }) };
+  }
+  if (u.includes("/api/articles/tts-bridge-216")) {
+    return { ok: true, status: 200, json: async () => ({
+      slug: "tts-bridge-216", title: "语音桥", summary: "怎么用", kind: "usage",
+      publishedAt: "2026-11-13T00:00:00Z", pluginFullName: "a/tts-bridge",
+      contentMd: "## 安装\n\n```bash\ndsh plugin add a/tts-bridge\n```\n\n- 第一步\n",
+    }) };
+  }
+  if (u.includes("/api/articles/")) {
+    return { ok: false, status: 404, json: async () => ({ error: "article not found" }) };
+  }
+  if (u.includes("/api/tip")) {
+    tipUpstreamCalls.push(JSON.parse(String((options && options.body) || "{}")));
+    return { ok: true, status: 200, json: async () => ({
+      outTradeNo: "DPH20261127ABCDEFGHIJ", mode: "qrcode",
+      payload: "weixin://wxpay/bizpayurl?pr=TEST", expireAt: new Date().toISOString(),
+    }) };
+  }
+  return hubFetchHere(url, options);
+};
+{
+  const out = { writeHead() {}, end() {} };
+  let body = null;
+  const res = { writeHead() {}, end: (s) => { body = JSON.parse(s); } };
+  await routes["/api/dpharness/articles"]({ method: "GET", url: "/api/dpharness/articles" }, res);
+  check(
+    "articles 路由：只返回 usage，column 被滤掉（上游故意混入一条）",
+    body.ok === true && body.items.length === 1 && body.items[0].kind === "usage",
+    JSON.stringify(body.items),
+  );
+}
+{
+  let body = null;
+  const res = { writeHead() {}, end: (s) => { body = JSON.parse(s); } };
+  await routes["/api/dpharness/article"]({ method: "GET", url: "/api/dpharness/article?slug=tts-bridge-216" }, res);
+  check(
+    "article 路由：正文解析成 blocks，含 h2/code/ul",
+    body.ok === true && body.blocks.map((b) => b.t).join(",") === "h2,code,ul",
+    JSON.stringify(body.blocks.map((b) => b.t)),
+  );
+}
+{
+  let status = 0;
+  const res = { writeHead: (s) => { status = s; }, end() {} };
+  await routes["/api/dpharness/article"]({ method: "GET", url: "/api/dpharness/article?slug=/cli" }, res);
+  check("article 路由：非法 slug（/cli）返 400（11-13 同类坑）", status === 400, String(status));
+}
+{
+  let status = 0;
+  const res = { writeHead: (s) => { status = s; }, end() {} };
+  await routes["/api/dpharness/article"]({ method: "GET", url: "/api/dpharness/article?slug=no-such-article" }, res);
+  check("article 路由：不存在 slug 透传 404，不编兜底内容", status === 404, String(status));
+}
+{
+  let body = null;
+  const res = { writeHead() {}, end: (s) => { body = JSON.parse(s); } };
+  /* readBody 走 req.on('data'/'end')，造一个最小 EventEmitter */
+  const { EventEmitter } = await import("node:events");
+  const emitter = new EventEmitter();
+  const tipReq2 = Object.assign(emitter, { method: "POST", url: "/api/dpharness/tip" });
+  queueMicrotask(() => {
+    emitter.emit("data", Buffer.from(JSON.stringify({ slug: "tts-bridge-216", amountFen: 500, channel: "wechat", refPath: "/cli" })));
+    emitter.emit("end");
+  });
+  await routes["/api/dpharness/tip"](tipReq2, res);
+  check("tip 路由：下单转发成功，返回 outTradeNo/mode/payload", body.ok === true && body.mode === "qrcode", JSON.stringify(body));
+  const sentTip = tipUpstreamCalls[tipUpstreamCalls.length - 1];
+  check("tip 路由：refPath 被强制改写为 /articles/<slug>（客户端传 /cli 无效）", sentTip.refPath === "/articles/tts-bridge-216", JSON.stringify(sentTip));
+  check("tip 路由：金额与渠道透传", sentTip.amountFen === 500 && sentTip.channel === "wechat", JSON.stringify(sentTip));
+}
+{
+  let status = 0;
+  const res = { writeHead: (s) => { status = s; }, end() {} };
+  const { EventEmitter } = await import("node:events");
+  const emitter = new EventEmitter();
+  const tipReq = Object.assign(emitter, { method: "POST", url: "/api/dpharness/tip" });
+  queueMicrotask(() => {
+    emitter.emit("data", Buffer.from(JSON.stringify({ slug: "/cli", amountFen: 500 })));
+    emitter.emit("end");
+  });
+  await routes["/api/dpharness/tip"](tipReq, res);
+  check("tip 路由：非法 slug 返 400（兜底前的闸）", status === 400, String(status));
+}
+
+globalThis.fetch = hubFetchHere;
+
+/* --- 攻略视图与打赏（2026-11-27，PRD-dsh严选插件-站内攻略内嵌）--- */
+check(
+  "client: 7 个视图在页签与浮窗两处都注册（同一功能两处不能漏）",
+  (clientSource.match(/value: "articles", label: t\("section\.articles"\)/g) || []).length === 2,
+  String((clientSource.match(/value: "articles", label: t\("section\.articles"\)/g) || []).length),
+);
+check(
+  "client: 文章块渲染覆盖 code/table，且代码块有复制按钮",
+  clientSource.includes('case "code":') && clientSource.includes('case "table":') && clientSource.includes("dph_artCopyBtn"),
+);
+check(
+  "client: 文章代码块复制走 article_copy，不碰 copy_install",
+  (clientSource.match(/track\("plugin_hub", \{ action: "article_copy", slug: slug \}\)/g) || []).length === 2
+    && !/track\("copy_install"[\s\S]{0,80}article_copy/.test(clientSource),
+);
+check(
+  "client: 表格横滚容器存在（372px 面板不挤坏）",
+  clientSource.includes(".dph_artTableWrap{overflow-x:auto"),
+);
+check(
+  "client: 打赏四种失败态都走 fallback（跳站兜底），不谎称成功",
+  /stage === "fallback"/.test(clientSource)
+    && (clientSource.match(/setStage\("fallback"\)/g) || []).length >= 4,
+  String((clientSource.match(/setStage\("fallback"\)/g) || []).length),
+);
+check(
+  "client: 只有 status==='paid' 才显示成功",
+  /s && s\.status === "paid"[\s\S]{0,80}setStage\("paid"\)/.test(clientSource),
+);
+check(
+  "client: 二维码走 host 路由，不是直连站点（CORS 防护）",
+  clientSource.includes('"/api/dpharness/tip/qr?url="'),
+);
+check(
+  "client: 打赏档位与轮询参数有内联副本（模块加载器不能 import）",
+  /const TIP_TIERS = \[100, 500, 1000, 2000\]/.test(clientSource)
+    && /const POLL_MAX_TRIES = 40/.test(clientSource),
+);
+check(
+  "client: 中英双语文案齐备（section.articles + tip.*）",
+  (clientSource.match(/"section\.articles":/g) || []).length === 2
+    && (clientSource.match(/"tip\.fallbackWhy":/g) || []).length === 2,
+);
+check(
+  "host: tip_view/tip_click 已进 EVENT_ALLOWLIST，src= 段不与 v= 冲突",
+  /"tip_view",/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8"))
+    && /"tip_click",/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8"))
+    && /parts\.push\("src=" \+ clean\(detail\.variant, 24\)\)/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8")),
 );
 
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
