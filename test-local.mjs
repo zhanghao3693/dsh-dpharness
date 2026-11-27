@@ -2907,6 +2907,12 @@ globalThis.fetch = async (url, options) => {
       { slug: "column-x", title: "专栏", summary: "不算攻略", kind: "column", publishedAt: "2026-11-13T00:00:00Z", plugin: null },
     ] }) };
   }
+  if (u.includes("/api/articles?kind=column")) {
+    return { ok: true, status: 200, json: async () => ({ items: [
+      { slug: "tts-bridge-216", title: "语音桥", summary: "怎么用", kind: "usage", publishedAt: "2026-11-13T00:00:00Z", plugin: { fullName: "a/tts-bridge" } },
+      { slug: "column-x", title: "深度专栏", summary: "深度解读", kind: "column", publishedAt: "2026-11-20T00:00:00Z", plugin: { fullName: "b/column" } },
+    ] }) };
+  }
   if (u.includes("/api/articles/tts-bridge-216")) {
     return { ok: true, status: 200, json: async () => ({
       slug: "tts-bridge-216", title: "语音桥", summary: "怎么用", kind: "usage",
@@ -2932,9 +2938,30 @@ globalThis.fetch = async (url, options) => {
   const res = { writeHead() {}, end: (s) => { body = JSON.parse(s); } };
   await routes["/api/dpharness/articles"]({ method: "GET", url: "/api/dpharness/articles" }, res);
   check(
-    "articles 路由：只返回 usage，column 被滤掉（上游故意混入一条）",
+    "articles 路由：默认 usage，column 被滤掉（上游故意混入一条）",
     body.ok === true && body.items.length === 1 && body.items[0].kind === "usage",
     JSON.stringify(body.items),
+  );
+}
+{
+  let body = null;
+  const res = { writeHead() {}, end: (s) => { body = JSON.parse(s); } };
+  await routes["/api/dpharness/articles"]({ method: "GET", url: "/api/dpharness/articles?kind=column" }, res);
+  check(
+    "articles 路由：kind=column 只返回专栏，usage 被滤掉（缓存按 kind 分键，不串味）",
+    body.ok === true && body.kind === "column" && body.items.length === 1 && body.items[0].kind === "column",
+    JSON.stringify(body.items),
+  );
+}
+{
+  let status = 0;
+  let body = null;
+  const res = { writeHead: (s) => { status = s; }, end: (s) => { body = JSON.parse(s); } };
+  await routes["/api/dpharness/articles"]({ method: "GET", url: "/api/dpharness/articles?kind=alternatives" }, res);
+  check(
+    "articles 路由：非法 kind 返 400（不回落到 usage）",
+    status === 400 && body.ok === false && Array.isArray(body.allow),
+    String(status) + " " + JSON.stringify(body),
   );
 }
 {
@@ -3004,7 +3031,10 @@ check(
 );
 check(
   "client: 文章代码块复制走 article_copy，不碰 copy_install",
-  (clientSource.match(/track\("plugin_hub", \{ action: "article_copy", slug: slug \}\)/g) || []).length === 2
+  /* 2026-11-27 修正：原来 useEffect 里还有一处「打开文章即记 article_copy」，
+     会虚高复制分子；现在只保留 markCopied 里真正点击的那一处。 */
+  (clientSource.match(/track\("plugin_hub", \{ action: "article_copy", slug: slug \}\)/g) || []).length === 1
+    && !/useEffect\(\(\) => \{\s*if \(slug\) track\("plugin_hub", \{ action: "article_copy"/.test(clientSource)
     && !/track\("copy_install"[\s\S]{0,80}article_copy/.test(clientSource),
 );
 check(
@@ -3029,6 +3059,16 @@ check(
   "client: 打赏档位与轮询参数有内联副本（模块加载器不能 import）",
   /const TIP_TIERS = \[100, 500, 1000, 2000\]/.test(clientSource)
     && /const POLL_MAX_TRIES = 40/.test(clientSource),
+);
+check(
+  "client: 攻略视图有 usage/column 二级切换，且切换时清 slug（防串文）",
+  /seg\(\[\s*\{ value: "usage", label: t\("articles\.kindUsage"\) \},\s*\{ value: "column", label: t\("articles\.kindColumn"\) \}/.test(clientSource)
+    && /const onKind = \(next\) => \{[\s\S]{0,120}setKind\(next\);\s*setSlug\(""\);/.test(clientSource),
+);
+check(
+  "client: 列表按 kind 取数，60 条上限有明确提示（不误导用户以为能翻全量）",
+  clientSource.includes('"/api/dpharness/articles?kind=" + encodeURIComponent(kind)')
+    && clientSource.includes('t("articles.limit60")'),
 );
 check(
   "client: 中英双语文案齐备（section.articles + tip.*）",

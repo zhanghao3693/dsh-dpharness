@@ -156,6 +156,25 @@ function check(name, cond, detail) {
   check("非法 slug 不进 value（11-13 /cli 返 400 的同类防护）", !bad.value.includes("slug=/cli"), bad.value);
 }
 
+// ------------------------------------------- 文章二级切换（2026-11-27）
+{
+  const p = buildTrackPayload({
+    event: "plugin_hub",
+    detail: { action: "article_list", via: "list", kind: "column" },
+    visitorId: "htest12345678",
+  });
+  check("article_list: kind 段进 value", p.value.includes("kind=column"), p.value);
+  check("article_list: kind 在 c=/v= 之前（尾部截断保护）", p.value.indexOf("kind=") < p.value.indexOf("c="), p.value);
+}
+{
+  const p = buildTrackPayload({
+    event: "plugin_hub",
+    detail: { action: "article_list", via: "list", kind: "evil<script>" },
+    visitorId: "htest12345678",
+  });
+  check("article_list: 非法 kind 不进 value（白名单防护）", !p.value.includes("kind=evil"), p.value);
+}
+
 // ------------------------------------------------------------------ 汇总
 console.log(`\n通过 ${pass}/${pass + failures.length}`);
 if (failures.length) {
