@@ -3025,8 +3025,9 @@ check(
   /\.\.\.\(isDaily \? body : \[\]\),[\s\S]{0,260}h\(JoinCard, \{ key: "join" \}\)/.test(clientSource),
 );
 check(
-  "client: 每日推荐无有效条目时不渲染页脚广告（判据复用 resolveDailyPick）",
-  /!\(isDaily && !resolveDailyPick\(best, dailyPick, dateKey\)\.picked\)[\s\S]{0,180}ad-footer/.test(clientSource),
+  "client: 每日推荐一律不显示页脚广告（页签 + 浮窗同口径）",
+  /!isDaily[\s\S]{0,120}?scope: "tab", key: "ad-footer"/.test(clientSource)
+    && /mode !== "daily"[\s\S]{0,120}?scope: "panel", key: "ad-footer"/.test(clientSource),
 );
 check(
   "client: 7 个视图在页签与浮窗两处都注册（同一功能两处不能漏）",
