@@ -1557,6 +1557,22 @@ check("client: 只有 409 不降级（busy 仍是硬失败）", /market\.status 
 check("client: 旧的「其他状态码一律硬失败」已移除（不再有 market_http）", !/"market_http"/.test(clientSource));
 check("client: 通道不可用要留痕（market_unavailable + http_<status>）", /action: "market_unavailable"/.test(clientSource) && /"http_" \+ market\.status/.test(clientSource));
 check("client: 复制与安装分别埋点（升级另设事件名，不混进安装漏斗）", clientSource.includes('"copy_install"') && clientSource.includes('start: "install"') && clientSource.includes('start: "upgrade"'));
+/* 2026-12-13 插件名可点跳站（用户「点插件没反应，要指向网站」）：
+   宽卡/窄卡必须用同一个 nameNode（逻辑不分叉）；a 标签带渠道参数、新标签打开；
+   拼不出两段路径时降级 span 不给死链；点击埋点 detail_open 用视图 scope。 */
+check(
+  "client: 插件名跳详情页——宽卡/窄卡共用 nameNode，a 标签带渠道参数，无死链降级",
+  /const nameNode = fullName\.indexOf\("\/"\) >= 0/.test(clientSource) &&
+    /href: shareLinkOf\(fullName\)/.test(clientSource) &&
+    /target: "_blank", rel: "noopener noreferrer"/.test(clientSource) &&
+    (clientSource.match(/\bnameNode,/g) || []).length === 2
+);
+check(
+  "client: 插件名跳转埋点 detail_open + 样式抵消默认下划线",
+  /action: "detail_open", scope: scope \|\| ""/.test(clientSource) &&
+    /\.dph_name\{[^}]*text-decoration:none/.test(clientSource) &&
+    /\.dph_name:hover\{text-decoration:underline\}/.test(clientSource)
+);
 
 /* 套装视图（v0.5.0）：面板与页签两处必须同口径；命令一律用 host 给的，不在客户端拼。
    （视图本体只在切到该 mode 时渲染，SSR 起手停在 search，所以这里钉的是接线与口径。） */
