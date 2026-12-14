@@ -55,6 +55,8 @@ let pluginAdsUpstream = {
   ts: 1700000000000,
 };
 const npmVersions = new Map();
+/** 官方源单独数据集：未设时回退到镜像集，保证既有断言不变；显式设值用于验证"两源取高"。 */
+const npmVersionsOfficial = new Map();
 /** 打赏下单转发的请求体（2026-11-27，用于断言 refPath 强制生成） */
 const tipUpstreamCalls = [];
 const realFetch = globalThis.fetch;
@@ -64,11 +66,15 @@ globalThis.fetch = async (url, options) => {
   if (String(url).includes("api.github.com/repos/")) {
     return { ok: true, status: 200, json: async () => changelogUpstream.releases };
   }
-  /* npm 最新版（npmmirror）：查不到时返回非 200，host 必须降级成 null 而不是编一个版本号 */
-  if (String(url).includes("registry.npmmirror.com/")) {
-    const name = decodeURIComponent(String(url).replace("https://registry.npmmirror.com/", "").replace(/\/latest$/, ""));
-    if (!npmVersions.has(name)) return { ok: false, status: 404, json: async () => ({}) };
-    return { ok: true, status: 200, json: async () => ({ version: npmVersions.get(name) }) };
+  /* npm 最新版（镜像 + 官方）：查不到时返回非 200，host 必须降级成 null 而不是编一个版本号 */
+  const npmUrl = /https:\/\/registry\.(npmmirror\.com|npmjs\.org)\/(.+)\/latest/.exec(String(url));
+  if (npmUrl) {
+    const name = decodeURIComponent(npmUrl[2]);
+    const source = npmUrl[1] === "npmjs.org" ? npmVersionsOfficial : npmVersions;
+    const fallback = npmUrl[1] === "npmjs.org" ? npmVersions : null;
+    const version = source.has(name) ? source.get(name) : fallback && fallback.has(name) ? fallback.get(name) : null;
+    if (version === null) return { ok: false, status: 404, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ version }) };
   }
   // 「周榜」上游（站点 GET /api/board/{top,installs}）：两条**形状故意不同** ——
   // top 给嵌套 installCheck，installs 给扁平 installStatus + pkgName。
@@ -1150,6 +1156,33 @@ check("changelog 路由: npm 有更高版本 → outdated=true 且带出该版�
 check("changelog 路由: 远端同版本覆盖内置正文", (clFreshBody.entries[0].items || []).includes("远端发布说明"), JSON.stringify(clFreshBody.entries[0].items));
 changelogUpstream = { releases: [] };
 npmVersions.clear();
+
+/* 双源取高（2026-12-14）：镜像同步滞后（npmmirror 停在旧版）时，官方源必须兜上，
+   否则「检查更新」永远显示「已是最新」，用户卡在旧版无从升级。两个场景各用一个新实例避开缓存。 */
+npmVersions.set("dsh-dpharness", "0.8.4");
+npmVersionsOfficial.set("dsh-dpharness", NEXT_VERSION);
+const hostDual = await import("./lib/index.js?fresh=dual-source");
+const routesDual = {};
+hostDual.apply({ effect: (fn) => fn(), webServer: { register: (c) => { routesDual[c.path] = c.handler; return { dispose() {} }; } } });
+const dualRes = mockRes();
+await routesDual["/api/dpharness/changelog"]({ method: "GET", url: "/api/dpharness/changelog" }, dualRes);
+check(
+  "双源取高: 镜像旧(0.8.4)+官方新 → latest 取官方高版本（镜像滞后不再卡住升级）",
+  dualRes.out.body.outdated === true && dualRes.out.body.latest === NEXT_VERSION,
+  JSON.stringify({ outdated: dualRes.out.body.outdated, latest: dualRes.out.body.latest }),
+);
+npmVersions.clear();
+npmVersionsOfficial.clear();
+const hostNone = await import("./lib/index.js?fresh=dual-none");
+const routesNone = {};
+hostNone.apply({ effect: (fn) => fn(), webServer: { register: (c) => { routesNone[c.path] = c.handler; return { dispose() {} }; } } });
+const noneRes = mockRes();
+await routesNone["/api/dpharness/changelog"]({ method: "GET", url: "/api/dpharness/changelog" }, noneRes);
+check(
+  "双源都查不到: latest=null 且 outdated=null（不编造、不假装已是最新）",
+  noneRes.out.body.latest === null && noneRes.out.body.outdated === null,
+  JSON.stringify({ latest: noneRes.out.body.latest, outdated: noneRes.out.body.outdated }),
+);
 
 /* --- v0.5.0：已装插件的更新检查（host 侧） ---
    这条路由读的是**真实 profile**（本机 24 个依赖），所以只断言结构不变式与三态纪律，
