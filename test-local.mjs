@@ -1212,6 +1212,10 @@ function fixture(name, payload) {
 fixture("has-dsh-field", { version: "1.2.3", description: "A tiny dsh plugin", dsh: { bundle: { patch: "./cordis.patch.yml" } } });
 fixture("has-peer-dsh", { version: "2.0.0", peerDependencies: { "@deepseek-ai/dsh": ">=0.1.0" } });
 fixture("plain-lib", { version: "3.0.0", dependencies: { left: "1" } });
+/* 本机包自带 GitHub 出处：三种常见写法，供「我的插件」页插件名跳本站详情页 */
+fixture("with-repo-url", { version: "1.0.0", dsh: {}, repository: { type: "git", url: "git+https://github.com/ZiChuanLan/agent-purge.git" } });
+fixture("with-repo-home", { version: "1.0.0", dsh: {}, homepage: "https://github.com/morluto/rea-agents#readme" });
+fixture("with-repo-short", { version: "1.0.0", dsh: {}, repository: "github:zhanghao3693/dsh-dpharness" });
 /* 「这是谁」的两条来源：本机 locale/zh.json（优先）与站点目录（补位）。这里验前者。 */
 function fixtureLocale(name, payload) {
   const dir = path.join(fixtureDir, "node_modules", name, "locale");
@@ -1226,6 +1230,19 @@ check("readInstalled: 带上原文描述（中文名缺失时界面拿它兜底�
 check("readInstalled: peerDependencies 命中 @deepseek-ai/dsh → 是插件", host.readInstalled("has-peer-dsh", fixtureDir).plugin === true);
 check("readInstalled: 普通依赖 → 不是插件（按契约判，不按包名猜）", host.readInstalled("plain-lib", fixtureDir).plugin === false);
 check("readInstalled: 读不到 → null（未知，不等于「不是插件」）", host.readInstalled("not-installed-here", fixtureDir) === null);
+
+/* githubFullNameOf：从包自身 repository/homepage 提取 owner/name，供更新页插件名跳详情。
+   站点按 pkgName 反查会撞重名（dsh-restart 17 个 owner），本机包自带地址才是它自己的出处。 */
+check("githubFullNameOf: repository.url（git+https/.git 后缀）→ owner/name", host.githubFullNameOf({ repository: { url: "git+https://github.com/ZiChuanLan/agent-purge.git" } }) === "ZiChuanLan/agent-purge");
+check("githubFullNameOf: homepage（带 #fragment）→ owner/name", host.githubFullNameOf({ homepage: "https://github.com/morluto/rea-agents#readme" }) === "morluto/rea-agents");
+check("githubFullNameOf: github:owner/name 简写 → owner/name", host.githubFullNameOf({ repository: "github:zhanghao3693/dsh-dpharness" }) === "zhanghao3693/dsh-dpharness");
+check("githubFullNameOf: 非 GitHub 地址 → null（不给死链）", host.githubFullNameOf({ repository: { url: "https://gitlab.com/a/b" } }) === null && host.githubFullNameOf({ homepage: "https://example.com" }) === null);
+check("githubFullNameOf: 无地址 → null", host.githubFullNameOf({ version: "1.0.0" }) === null);
+check("readInstalled: fullName 随包带出（三种写法都能读）",
+  host.readInstalled("with-repo-url", fixtureDir).fullName === "ZiChuanLan/agent-purge"
+  && host.readInstalled("with-repo-home", fixtureDir).fullName === "morluto/rea-agents"
+  && host.readInstalled("with-repo-short", fixtureDir).fullName === "zhanghao3693/dsh-dpharness");
+check("readInstalled: 无 GitHub 地址的包 fullName=null（界面降级纯文本）", host.readInstalled("plain-lib", fixtureDir).fullName === null);
 
 /* localIdentity：只认包自己声明的中文元数据，读不到就 null —— 不猜、不翻译 */
 const idHit = host.localIdentity("has-dsh-field", fixtureDir);
@@ -2321,6 +2338,13 @@ check(
   /nameZh \|\| String\(item\.name\)/.test(clientSource) && /if \(nameZh\) sub\.push\(String\(item\.name\)\)/.test(clientSource),
 );
 check("client: 缺中文名时标「未汉化」，不假装有中文", /t\("label\.untranslated"\)/.test(clientSource) && /const untranslated = !nameZh/.test(clientSource));
+check(
+  "client: 更新页插件名有 fullName 时做成跳详情链接、无则降级 span（与严选卡片同口径，不给死链）",
+  /updFullName[\s\S]{0,200}href: shareLinkOf\(updFullName\)/.test(clientSource)
+    && /updFullName\s*\n?\s*\? h\("a"/.test(clientSource)
+    && /: h\("span", \{ className: "dph_updName"/.test(clientSource)
+    && /item\.fullName\.indexOf\("\/"\)/.test(clientSource),
+);
 check(
   "client: 升级回执用裸包名（带 @latest 去查 profile 清单会永远查不到，把「装上了」记成「没装上」）",
   /function basePackage\(target\)/.test(clientSource) && /rememberPending\(\{ pkg: basePackage\(target\)/.test(clientSource),
