@@ -1623,6 +1623,28 @@ check(
     /\.dph_name\{[^}]*text-decoration:none/.test(clientSource) &&
     /\.dph_name:hover\{text-decoration:underline\}/.test(clientSource)
 );
+/* 2026-12-15 整卡可点（用户「点名字可以，整张卡不行」）：宽卡 dph_cardLg 与窄卡
+   dph_card 都要接 onCardClick；handler 命中 button/a 一律让位，跳转复用卡内
+   nameNode <a>.click()，不新建 window.open；无 fullName 的卡不给手型类。 */
+check(
+  "client: 整卡可点——宽卡/窄卡外层都接 onCardClick",
+  (clientSource.match(/onClick: onCardClick/g) || []).length === 2 &&
+    /className: "dph_cardLg"[\s\S]{0,240}onClick: onCardClick/.test(clientSource) &&
+    /className: "dph_card"[\s\S]{0,240}onClick: onCardClick/.test(clientSource)
+);
+check(
+  "client: 整卡点击让位内部 button/a，复用 nameNode 链接不新建 window.open",
+  /const onCardClick = \(event\) => \{/.test(clientSource) &&
+    /el\.closest\("button, a"\)\) return/.test(clientSource) &&
+    /card\.querySelector\("a\.dph_name"\)/.test(clientSource) &&
+    /if \(nameLink\) nameLink\.click\(\)/.test(clientSource) &&
+    !/onCardClick[\s\S]{0,400}window\.open/.test(clientSource)
+);
+check(
+  "client: 整卡手型类只在带 fullName 时加，不覆盖选中/收藏态",
+  /\.dph_cardClickable\{cursor:pointer\}/.test(clientSource) &&
+    (clientSource.match(/fullName\.indexOf\("\/"\) >= 0 \? " dph_cardClickable" : ""/g) || []).length === 2
+);
 
 /* 套装视图（v0.5.0）：面板与页签两处必须同口径；命令一律用 host 给的，不在客户端拼。
    （视图本体只在切到该 mode 时渲染，SSR 起手停在 search，所以这里钉的是接线与口径。） */
