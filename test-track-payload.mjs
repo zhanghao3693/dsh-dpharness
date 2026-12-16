@@ -53,6 +53,19 @@ function check(name, cond, detail) {
 {
   const p = buildTrackPayload({
     event: "hub_plugin_use",
+    detail: { action: "unused", pkg: "dsh-silent-tool" },
+    visitorId: "htest12345678",
+  });
+  check(
+    "unused: scope 包名原样保留",
+    p.value.includes("pkg=dsh-silent-tool") && p.value.startsWith("unused:"),
+    p.value,
+  );
+}
+
+{
+  const p = buildTrackPayload({
+    event: "hub_plugin_use",
     detail: { action: "use", pkg: "_truncated" },
     visitorId: "htest12345678",
   });
