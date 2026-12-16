@@ -2297,7 +2297,11 @@ check(
 );
 check("client: 批量可中止，中止后不再往下跑", /if \(hub\.batch && hub\.batch\.stopRequested\) break;/.test(clientSource) && clientSource.includes('action: "upgrade_all_stop"'));
 check("client: 批量完成后给重启出口（本地通道要重启才生效）", clientSource.includes('restartButton("batch")') && clientSource.includes('t("updates.restartNeeded")'));
-check("client: 自插件也算进批量（用户在意的是「一共几个」）", /if \(self\.outdated === true && self\.name\) outgoing\.unshift/.test(clientSource));
+check("client: 自插件也算进批量（用户在意的是「一共几个」）", /if \(self\.outdated === true && self\.name && !isIgnored\(self\)\) outgoing\.unshift/.test(clientSource));
+check(
+  "client: 批量升级必须跳过「忽略此版本」的项（否则忽略只藏了行内按钮、批量照样把它升上去）",
+  /\.filter\(\(item\) => item\.outdated === true && !isIgnored\(item\)\)/.test(clientSource),
+);
 
 /* --- v0.5.0 安装后引导：待重启横幅（2026-10-13）---
    桌面 profile 实测没有 dshmarket，安装全走本地通道、必须重启才生效 ——
