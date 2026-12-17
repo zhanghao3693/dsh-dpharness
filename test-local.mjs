@@ -2701,6 +2701,20 @@ check(
   })(),
 );
 check(
+  "usage: 多帧按「相邻魔数」切片解压，不把当前帧解到文件尾（防 O(N²) 内存暴涨）",
+  (() => {
+    const src = fs.readFileSync(new URL("./lib/usage.js", import.meta.url), "utf8");
+    /* 必须切片到 nextOff；不能出现 subarray(off) 这种解到尾的写法 */
+    return /buf\.subarray\(off, end\)/.test(src)
+      && /const end = index \+ 1 < offsets\.length \? offsets\[index \+ 1\] : buf\.length/.test(src)
+      && !/zstdDecompressSync\(buf\.subarray\(off\)\)/.test(src);
+  })(),
+);
+check(
+  "host: 会话扫描跳过 sessions.bak-* 备份目录（避免重复解析）",
+  /if \(slug\.name\.includes\("\.bak-"\)\) continue;/.test(fs.readFileSync(new URL("./lib/usage.js", import.meta.url), "utf8")),
+);
+check(
   "client: 使用视图词条中英各一份",
   ["usage.summary", "usage.core", "usage.common", "usage.occasional", "usage.silent", "usage.disabled", "usage.unmeasurable", "usage.unknown", "usage.calls30d", "usage.stats", "usage.today", "usage.yesterday", "usage.daysAgo", "usage.silentNote", "usage.unmeasurableNote", "usage.unknownNote", "usage.keep", "usage.kept", "usage.keepHint", "usage.onlySuggest", "usage.sortUsage", "usage.sortUsageOn", "usage.noneSuggest", "usage.disable", "usage.enable", "usage.disableConfirm", "usage.enableConfirm", "usage.toggleHint", "usage.toggling", "usage.disabledDone", "usage.enabledDone", "usage.toggleFailed", "usage.toggleOverridden", "usage.toggleSelf", "usage.toggleReadonly", "usage.toggleUnaddressable", "usage.toggleUnsupported", "usage.batchDisable", "usage.batchConfirm", "usage.batchProgress", "usage.batchDone", "usage.batchHint"].every(
     (key) => (clientSource.match(new RegExp('"' + key + '":', "g")) || []).length === 2,
