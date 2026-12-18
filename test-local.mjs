@@ -435,7 +435,7 @@ check("host: package.json 版本与代码常量一致", pkgVersion === host.VERS
    而 404 在界面上只表现为"取数失败"，不加这个闸就只能靠用户撞。
    新增路由时必须同步改这里。 */
 /* 2026-11-18：招商物料新增 /api/dpharness/plugin-ads（第十五条）。 */
-check("host: 注册二十一条路由（16 原有 + 文章 2 + 打赏 3）", Object.keys(routes).length === 21, Object.keys(routes).join(", "));
+check("host: 注册二十二条路由（16 原有 + 文章 2 + 打赏 3 + 趋势 1）", Object.keys(routes).length === 22, Object.keys(routes).join(", "));
 
 /* --- Electron 桌面宿主：CLI 定位与 profile 判定 ---
    2026-09-30 用户实测：桌面版下每次安装都失败，错误是
