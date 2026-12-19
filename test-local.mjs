@@ -3254,8 +3254,11 @@ check(
     /\.dph_catChip\{flex:none/.test(clientSource),
 );
 check(
-  "视觉改版: 安装主 CTA 实心，但已安装的「重新安装」退回描边（不诱导重复点击）",
-  /className: "dph_btn dph_btnPrimary" \+ \(item\.installed \? "" : " dph_btnSolid"\)/.test(clientSource) &&
+  "视觉整体性: 安装/重装/升级/批量装主按钮一律实心，不按 installed 分叉（2026-12-20）",
+  /className: "dph_btn dph_btnPrimary dph_btnSolid"/.test(clientSource) &&
+    !/dph_btnPrimary" \+ \(item\.installed/.test(clientSource) &&
+    /* 套装「一键安装整套」与我的插件「全部升级」平时就实心（非仅确认态） */
+    (clientSource.match(/className: "dph_btn dph_btnSolid"/g) || []).length >= 2 &&
     /item\.installed \? t\("install\.reinstall"\)/.test(clientSource),
 );
 
