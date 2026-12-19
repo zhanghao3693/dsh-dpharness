@@ -1615,7 +1615,9 @@ check(
   /const nameNode = fullName\.indexOf\("\/"\) >= 0/.test(clientSource) &&
     /href: shareLinkOf\(fullName\)/.test(clientSource) &&
     /target: "_blank", rel: "noopener noreferrer"/.test(clientSource) &&
-    (clientSource.match(/\bnameNode,/g) || []).length === 2
+    /* 视觉改版：nameNode 包进 dph_icoRow 与图标同行，仍是同一个变量、两处共用。
+       断言从 /\bnameNode,/ 改为匹配包裹结构，约束强度不变（仍要求 2 处）。 */
+    (clientSource.match(/icoOf\(item\), nameNode\]/g) || []).length === 2
 );
 check(
   "client: 插件名跳转埋点 detail_open + 样式抵消默认下划线",
@@ -1629,8 +1631,10 @@ check(
 check(
   "client: 整卡可点——宽卡/窄卡外层都接 onCardClick",
   (clientSource.match(/onClick: onCardClick/g) || []).length === 2 &&
-    /className: "dph_cardLg"[\s\S]{0,240}onClick: onCardClick/.test(clientSource) &&
-    /className: "dph_card"[\s\S]{0,240}onClick: onCardClick/.test(clientSource)
+    /* 视觉改版：className 串因加了 dph_cardRec 变长，窗口 240→320；
+       仍限定同一行内（外层 div），不会误匹配别处的 onClick。 */
+    /className: "dph_cardLg"[\s\S]{0,320}onClick: onCardClick/.test(clientSource) &&
+    /className: "dph_card"[\s\S]{0,320}onClick: onCardClick/.test(clientSource)
 );
 check(
   "client: 整卡点击让位内部 button/a，复用 nameNode 链接不新建 window.open",
@@ -3202,6 +3206,52 @@ check(
   /"tip_view",/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8"))
     && /"tip_click",/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8"))
     && /parts\.push\("src=" \+ clean\(detail\.variant, 24\)\)/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8")),
+);
+
+/* ── 视觉改版验收（2026-12-19，PRD §七）───────────────────────────── */
+check(
+  "视觉改版: 10 类色板齐全，category 缺失走 other，不空着",
+  /const CAT_PALETTE = \{/.test(clientSource) &&
+    ["ads", "market", "vision", "browser", "platform", "ui", "chat", "desktop", "tool", "other"]
+      .every((k) => new RegExp(k + ": \\[\"#[0-9a-f]{6}\", \"#[0-9a-f]{6}\"\\]", "i").test(clientSource)) &&
+    /item\.category && CAT_PALETTE\[item\.category\] \? item\.category : "other"/.test(clientSource),
+);
+check(
+  "视觉改版: 图标首字中文取首字、英文取首字母、跳前导符号",
+  /function icoOf\(item\)/.test(clientSource) &&
+    /\/\[\\u3400-\\u9fff\]\/\.test\(c\)/.test(clientSource) &&
+    /\/\[A-Za-z0-9\]\/\.test\(c\)/.test(clientSource) &&
+    /c\.toUpperCase\(\)/.test(clientSource) &&
+    /if \(!ch\) ch = "·"/.test(clientSource),
+);
+check(
+  "视觉改版: category 全链路仍透传（slim 带 category + cat），改版未破坏字段",
+  /category: item\.category \|\| null/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8")) &&
+    /cat: CATEGORY_ZH\[item\.category\]/.test(fs.readFileSync(new URL("./lib/index.js", import.meta.url), "utf8")),
+);
+check(
+  "视觉改版: 分类 chip 纯前端筛选，不重新请求上游（catFilter 不在请求 deps 里）",
+  /function filterByCat\(plugins, catFilter\)/.test(clientSource) &&
+    /\}, \[debounced, take, byStars, reload\]\);/.test(clientSource) &&
+    !/\[debounced, take, byStars, reload, catFilter\]/.test(clientSource) &&
+    (clientSource.match(/catChips\(cat\.catFilter, cat\.setCatFilter\)/g) || []).length === 2,
+);
+check(
+  "视觉改版: 推荐暖色独立于 business 色，不复用撞色",
+  /\.dph_cardRec\{border-color:#f59e0b/.test(clientSource) &&
+    /\.dph_tagRec\{color:#b45309;border-color:#f59e0b/.test(clientSource) &&
+    /item\.tier === "core" \? " dph_cardRec"/.test(clientSource),
+);
+check(
+  "视觉改版: chip 点击埋点 action=chip_click:<cat>，复用 plugin_hub 不新增 type",
+  /action: "chip_click:" \+ c\.value/.test(clientSource) &&
+    /track\("plugin_hub"/.test(clientSource),
+);
+check(
+  "视觉改版: chip 横向滚动不换行（浮窗 400px 硬约束）",
+  /\.dph_catBar\{display:flex;gap:6px;overflow-x:auto/.test(clientSource) &&
+    /\.dph_catBar::-webkit-scrollbar\{display:none\}/.test(clientSource) &&
+    /\.dph_catChip\{flex:none/.test(clientSource),
 );
 
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
