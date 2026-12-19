@@ -3253,6 +3253,11 @@ check(
     /\.dph_catBar::-webkit-scrollbar\{display:none\}/.test(clientSource) &&
     /\.dph_catChip\{flex:none/.test(clientSource),
 );
+check(
+  "视觉改版: 安装主 CTA 实心，但已安装的「重新安装」退回描边（不诱导重复点击）",
+  /className: "dph_btn dph_btnPrimary" \+ \(item\.installed \? "" : " dph_btnSolid"\)/.test(clientSource) &&
+    /item\.installed \? t\("install\.reinstall"\)/.test(clientSource),
+);
 
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
 process.exit(failures === 0 ? 0 : 1);
