@@ -3261,6 +3261,13 @@ check(
     (clientSource.match(/className: "dph_btn dph_btnSolid"/g) || []).length >= 2 &&
     /item\.installed \? t\("install\.reinstall"\)/.test(clientSource),
 );
+check(
+  "实心按钮文字可见: .dph_btnSolid 必须定义在 .dph_btnPrimary 之后（防蓝底蓝字回归）",
+  clientSource.indexOf('".dph_btnPrimary{') < clientSource.indexOf('".dph_btnSolid{') &&
+    /\.dph_btnSolid\{background:var\(--dsw-alias-state-business-primary\)[^}]*color:var\(--dsw-alias-bg-layer-1\)/.test(clientSource) &&
+    /* 对比选中态文字回蓝，避免浅底浅字 */
+    /\.dph_cardOn \.dph_btnSolid\{[^}]*color:var\(--dsw-alias-state-business-primary\)/.test(clientSource),
+);
 
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
 process.exit(failures === 0 ? 0 : 1);
