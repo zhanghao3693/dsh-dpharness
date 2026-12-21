@@ -3269,5 +3269,56 @@ check(
     /\.dph_cardOn \.dph_btnSolid\{[^}]*color:var\(--dsw-alias-state-business-primary\)/.test(clientSource),
 );
 
+/* ---------------------------------------------------------------------------
+ * 公开评价路由（2026-12-21 评价体系 PRD）。env 开关 DPH_REVIEWS=1 默认关：
+ *   · 默认关：不注册 reviews/vote，路由数仍为 22（零行为变化）
+ *   · 开启：注册两条，写路由注入 host:<机器ID> 身份、校验必填、拒绝伪造 user:
+ * 模块顶层常量在 import 时读 env，故用新 query 强制重新求值。
+ * ------------------------------------------------------------------------- */
+check(
+  "评价开关默认关: 不注册 reviews/vote（22 条路由不变）",
+  !routes["/api/dpharness/reviews"] && !routes["/api/dpharness/vote"] && Object.keys(routes).length === 22,
+  Object.keys(routes).join(", "),
+);
+
+/* 评价文案中英成对（review.* 不在 tag.* 那条的覆盖范围里，单列一闸防漏译） */
+const reviewKeys = [...new Set([...clientSource.matchAll(/"(review\.[a-zA-Z]+)"/g)].map((m) => m[1]))];
+check(
+  "评价体系: review.* 文案中英两份齐全",
+  reviewKeys.length >= 8 && reviewKeys.every((k) => clientDicts.dpharness.zh[k] && clientDicts.dpharness.en[k]),
+  reviewKeys.join(","),
+);
+
+process.env.DPH_REVIEWS = "1";
+const hostReviews = await import("./lib/index.js?fresh=reviews");
+const routesReviews = {};
+hostReviews.apply({
+  effect: (fn) => fn(),
+  webServer: { register: (c) => { routesReviews[c.path] = c.handler; return { dispose() {} }; } },
+});
+check(
+  "评价开关开: 注册 reviews + vote 两条路由（24 条）",
+  !!routesReviews["/api/dpharness/reviews"] && !!routesReviews["/api/dpharness/vote"] && Object.keys(routesReviews).length === 24,
+  Object.keys(routesReviews).length,
+);
+
+/* 写路由参数校验：分数越界 / 正文过短 / fullName 非法一律 400，不发网络请求 */
+const rvBad = mockRes();
+await routesReviews["/api/dpharness/vote"](
+  mockReq("POST", "/api/dpharness/vote", { fullName: "a/b", score: 6, body: "太短" }),
+  rvBad,
+);
+check("评价写路由: 非法参数 400 拒发", rvBad.out.status === 400, JSON.stringify(rvBad.out));
+
+const rvMethod = mockRes();
+await routesReviews["/api/dpharness/vote"](mockReq("GET", "/api/dpharness/vote"), rvMethod);
+check("评价写路由: 非 POST 405", rvMethod.out.status === 405, rvMethod.out.status);
+
+const rvReadMethod = mockRes();
+await routesReviews["/api/dpharness/reviews"](mockReq("POST", "/api/dpharness/reviews"), rvReadMethod);
+check("评价读路由: 非 GET 405", rvReadMethod.out.status === 405, rvReadMethod.out.status);
+
+delete process.env.DPH_REVIEWS;
+
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
 process.exit(failures === 0 ? 0 : 1);
