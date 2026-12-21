@@ -3281,6 +3281,17 @@ check(
   Object.keys(routes).join(", "),
 );
 
+/* 白屏回归闸（2026-12-21）：client.js 里 useEffect 引用的超时常量必须在本作用域有定义。
+   SSR(renderToStaticMarkup) 不执行 useEffect，这类 ReferenceError 只有真浏览器才暴露——
+   用静态断言兜住：凡引用 REQUEST_TIMEOUT_MS，必须同时存在 const 定义。 */
+check(
+  "白屏回归: client 的 REQUEST_TIMEOUT_MS 引用有定义（useEffect 期 ReferenceError 会让面板白屏）",
+  /REQUEST_TIMEOUT_MS/.test(clientSource) &&
+    /const REQUEST_TIMEOUT_MS\s*=\s*\d+/.test(clientSource) &&
+    (clientSource.match(/REQUEST_TIMEOUT_MS/g) || []).length >= 3,
+  (clientSource.match(/REQUEST_TIMEOUT_MS/g) || []).length + " 处引用",
+);
+
 /* 评价文案中英成对（review.* 不在 tag.* 那条的覆盖范围里，单列一闸防漏译） */
 const reviewKeys = [...new Set([...clientSource.matchAll(/"(review\.[a-zA-Z]+)"/g)].map((m) => m[1]))];
 check(
