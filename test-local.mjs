@@ -3293,7 +3293,8 @@ check(
 );
 
 /* 评价文案中英成对（review.* 不在 tag.* 那条的覆盖范围里，单列一闸防漏译） */
-const reviewKeys = [...new Set([...clientSource.matchAll(/"(review\.[a-zA-Z]+)"/g)].map((m) => m[1]))];
+/* 键名允许数字（review.quick1..4），否则正则会把 quick1 截成 quick 误报缺译 */
+const reviewKeys = [...new Set([...clientSource.matchAll(/"(review\.[a-zA-Z0-9]+)"/g)].map((m) => m[1]))];
 check(
   "评价体系: review.* 文案中英两份齐全",
   reviewKeys.length >= 8 && reviewKeys.every((k) => clientDicts.dpharness.zh[k] && clientDicts.dpharness.en[k]),
