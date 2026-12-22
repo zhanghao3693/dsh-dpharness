@@ -435,7 +435,9 @@ check("host: package.json 版本与代码常量一致", pkgVersion === host.VERS
    而 404 在界面上只表现为"取数失败"，不加这个闸就只能靠用户撞。
    新增路由时必须同步改这里。 */
 /* 2026-11-18：招商物料新增 /api/dpharness/plugin-ads（第十五条）。 */
-check("host: 注册二十二条路由（16 原有 + 文章 2 + 打赏 3 + 趋势 1）", Object.keys(routes).length === 22, Object.keys(routes).join(", "));
+/* 2026-12-22 评价默认开后由 22 条变 24 条（reviews + vote）。
+   如需关闭设 DPH_REVIEWS=0，见下方「评价开关」段的应急关闭断言。 */
+check("host: 注册二十四条路由（22 原有 + 评价 2）", Object.keys(routes).length === 24, Object.keys(routes).join(", "));
 
 /* --- Electron 桌面宿主：CLI 定位与 profile 判定 ---
    2026-09-30 用户实测：桌面版下每次安装都失败，错误是
@@ -1005,7 +1007,8 @@ routes["/api/dpharness/meta"]({ method: "GET", url: "/api/dpharness/meta" }, met
 /* 2026-11-18：新增 daily-pick、plugin-ads 后由十二条变十四条。
    注意 meta 的 routes 数组历来不含 /api/dpharness/board（既有偏差，不在本次范围），
    故条数比 host 的 routes 对象少一条。 */
-check("meta: 列出十九条路由（14 原有 + 文章 2 + 打赏 3）", metaRoutes.out.body.routes.length === 19, JSON.stringify(metaRoutes.out.body.routes));
+/* 2026-12-22 评价默认开后由 19 条变 21 条（meta 历来不含 board，比 host 少一条） */
+check("meta: 列出二十一条路由（19 原有 + 评价 2）", metaRoutes.out.body.routes.length === 21, JSON.stringify(metaRoutes.out.body.routes));
 
 check("meta: 带 profile", typeof metaRoutes.out.body.profile === "string", metaRoutes.out.body.profile);
 check("meta: 带进程启动时间（判重启的基准）", Number.isFinite(metaRoutes.out.body.startedAt) && metaRoutes.out.body.startedAt <= Date.now(), String(metaRoutes.out.body.startedAt));
@@ -3276,10 +3279,25 @@ check(
  * 模块顶层常量在 import 时读 env，故用新 query 强制重新求值。
  * ------------------------------------------------------------------------- */
 check(
-  "评价开关默认关: 不注册 reviews/vote（22 条路由不变）",
-  !routes["/api/dpharness/reviews"] && !routes["/api/dpharness/vote"] && Object.keys(routes).length === 22,
+  "评价开关默认开: 注册 reviews/vote（24 条路由）",
+  !!routes["/api/dpharness/reviews"] && !!routes["/api/dpharness/vote"] && Object.keys(routes).length === 24,
   Object.keys(routes).join(", "),
 );
+
+/* 应急关闭 DPH_REVIEWS=0：白屏等事故时可一键关掉评价入口，回到 22 条 */
+process.env.DPH_REVIEWS = "0";
+const hostOff = await import("./lib/index.js?fresh=reviews-off");
+const routesOff = {};
+hostOff.apply({
+  effect: (fn) => fn(),
+  webServer: { register: (c) => { routesOff[c.path] = c.handler; return { dispose() {} }; } },
+});
+check(
+  "评价开关 DPH_REVIEWS=0 应急关闭: 不注册 reviews/vote（22 条）",
+  !routesOff["/api/dpharness/reviews"] && !routesOff["/api/dpharness/vote"] && Object.keys(routesOff).length === 22,
+  Object.keys(routesOff).length,
+);
+delete process.env.DPH_REVIEWS;
 
 /* 白屏回归闸（2026-12-21）：client.js 里 useEffect 引用的超时常量必须在本作用域有定义。
    SSR(renderToStaticMarkup) 不执行 useEffect，这类 ReferenceError 只有真浏览器才暴露——
