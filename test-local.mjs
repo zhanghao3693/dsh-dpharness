@@ -3369,6 +3369,12 @@ await routesReviews["/api/dpharness/vote"](
   rvBad,
 );
 check("评价写路由: 非法参数 400 拒发", rvBad.out.status === 400, JSON.stringify(rvBad.out));
+check("评价写路由: 正文门槛与站点一致 5 字", /body\.length < 5\b/.test(indexSource), "MIN_LEN=5");
+check(
+  "评价提交: postJson 解包 .data 后判业务 ok（不把 {status,data} 当 data）",
+  /const data = \(res && res\.data\) \|\| \{\};[\s\S]{0,120}?res\.status === 200 && data\.ok/.test(clientSource),
+  "解包校验",
+);
 
 const rvMethod = mockRes();
 await routesReviews["/api/dpharness/vote"](mockReq("GET", "/api/dpharness/vote"), rvMethod);
