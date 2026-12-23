@@ -1487,18 +1487,37 @@ localStorage.setItem("dph-hub-pending", JSON.stringify({ pkg: "dsh-better-sideba
 client.apply(clientCtx);
 await tick();
 const slotNames = Object.keys(registered).sort();
+const clientSrcTags = fs.readFileSync(new URL("./lib/client.js", import.meta.url), "utf8");
 /* v0.5.0：入口由 3 个变 5 个 —— 新增的两个是**设置槽位**。
-   它们不是"又一个入口"，而是回答「浮窗被关掉之后从哪儿再打开」的那句话。 */
-check("client: 注册五个入口", slotNames.length === 5, slotNames.join(", "));
+   v0.10.4：再增 plugins.tab（宿主 0.3.0-rc.4 移除了 settings.plugins.tab，
+   新入口承接目录与完整设置页；老设置槽保留以兼容老宿主）。 */
+check("client: 注册六个入口", slotNames.length === 6, slotNames.join(", "));
 check("client: 含页签", !!registered["conversation.view"]);
+check("client: 含「插件」页标签", !!registered["plugins.tab"]);
+check(
+  "client: plugins.tab 的 id/order/label 与 Discover 并列",
+  registered["plugins.tab"]?.options.id === "dpharness" &&
+    registered["plugins.tab"]?.options.order === 20 &&
+    registered["plugins.tab"]?.options.label() === "view.tab",
+  JSON.stringify(registered["plugins.tab"]?.options),
+);
 check("client: 含左下入口", !!registered["sidebar.footer.action"]);
 check("client: 含全站浮窗", !!registered["shell.overlay"]);
 check("client: 含「设置 → 通用」的一行（浮窗开关）", !!registered["settings.general.item"]);
 check("client: 含「设置 → 插件」的页签（完整设置页）", !!registered["settings.plugins.tab"]);
+check(
+  "client: 设置入口文案中英两份齐全",
+  /"settings\.open": "设置"/.test(clientSrcTags) && /"settings\.open": "Settings"/.test(clientSrcTags) &&
+    /"settings\.back": "返回目录"/.test(clientSrcTags) && /"settings\.back": "Back to catalog"/.test(clientSrcTags),
+);
+check(
+  "client: 两个目录入口各报一次 tab_open（看板按 scope 拆来源）",
+  /action: "tab_open", scope: "conversation_view"/.test(clientSrcTags) &&
+    /action: "tab_open", scope: "plugins_tab"/.test(clientSrcTags),
+);
 
 /* --- 2026-10-19 用户实测截图：卡片标签露出站点英文枚举（core / verify: pass / risk: unknown） ---
    标签是中文界面里第一眼看到的东西，英文枚举对用户零信息量 ⇒ 一律经字典翻译。 */
-const clientSrcTags = fs.readFileSync(new URL("./lib/client.js", import.meta.url), "utf8");
 const tagKeys = [...new Set([...clientSrcTags.matchAll(/"(tag\.[a-z.]+)"/g)].map((m) => m[1]))];
 check(
   "client: 卡片标签走字典，不再现拼英文枚举",
@@ -1553,6 +1572,17 @@ const { renderToStaticMarkup } = req("react-dom/server");
 
 const tabHtml = renderToStaticMarkup(react.createElement(registered["conversation.view"].view, {}));
 check("tab: SSR 渲染", tabHtml.includes("dph_work"), tabHtml.slice(0, 80));
+const pluginsTabHtml = renderToStaticMarkup(react.createElement(registered["plugins.tab"].view, {}));
+check(
+  "plugins.tab: SSR 渲染目录且含「设置」按钮",
+  pluginsTabHtml.includes("dph_workHead") && pluginsTabHtml.includes("settings.open"),
+  pluginsTabHtml.slice(0, 80),
+);
+check("conversation.view: 不重复露出「设置」按钮", !tabHtml.includes("settings.open"));
+check(
+  "plugins.tab: 设置态复用 SettingsPanel（承接已下线的 settings.plugins.tab）",
+  /function PluginsTabView\(\)[\s\S]{0,1400}?h\(SettingsPanel/.test(clientSrcTags),
+);
 /* 2026-10-19 A2：页签从单列纵向流改成「页头 + 页签 / 主列 / 侧栏」双栏工作台。
    判据取三个容器，缺一个就说明布局没生效（只查 dph_work 会被"换了个壳"骗过）。 */
 check(
@@ -1589,7 +1619,7 @@ check(
 /* 页签必须订阅共享 store：否则在胶囊/面板里关闭浮窗后，这里的勾选态不跟着变。
    （clientSource 在下面才定义，这里单独读一次源码。） */
 const srcForTab = fs.readFileSync(new URL("./lib/client.js", import.meta.url), "utf8");
-check("tab: 订阅了共享 store（勾选态不会与其它入口错位）", /function CatalogView\(\)\s*\{[\s\S]{0,240}?useHub\(\)/.test(srcForTab));
+check("tab: 订阅了共享 store（勾选态不会与其它入口错位）", /function CatalogView\(props\)\s*\{[\s\S]{0,800}?useHub\(\)/.test(srcForTab));
 
 const footHtml = renderToStaticMarkup(react.createElement(registered["sidebar.footer.action"].view, { wide: true }));
 check("footer: wide 时含文字标签", footHtml.includes("dph_lbLabel"), footHtml.slice(0, 90));
@@ -3146,7 +3176,7 @@ check(
 );
 check(
   "client: 每日推荐一律不显示页脚广告（页签 + 浮窗同口径）",
-  /!isDaily[\s\S]{0,120}?scope: "tab", key: "ad-footer"/.test(clientSource)
+  /!isDaily[\s\S]{0,120}?scope: entryScope, key: "ad-footer"/.test(clientSource)
     && /mode !== "daily"[\s\S]{0,120}?scope: "panel", key: "ad-footer"/.test(clientSource),
 );
 check(
