@@ -2162,6 +2162,21 @@ check("adCard: 多条渲染圆点（2 个）且只有 1 个是当前条", (adMul
 check("adCard: 单条不渲染圆点（DOM 与改造前一致）", !adSingleHtml.includes("dph_adDots"));
 check("adCard: 非当前条不可见（grid 堆叠占位，卡片高度不跳）", (adMultiHtml.match(/dph_adItemOff/g) || []).length === 1);
 check("adCard: 角标仍是「广告」而不是物料的 tag", adMultiHtml.includes("ad.badge"));
+check(
+  "adCard: 整卡可点（标题/描述/CTA 同属一个 <a>）且无嵌套链接",
+  /<a [^>]*href="https:\/\/example\.com"[^>]*class="dph_adItem"/.test(adMultiHtml)
+    && adMultiHtml.includes('<span class="dph_adCta"')
+    && (adMultiHtml.match(/<a /g) || []).length === 2,
+  "整卡 <a> ×2 + CTA <span>",
+);
+const adNoUrlHtml = renderToStaticMarkup(
+  react.createElement(client.AdCard, {
+    item: Object.assign({}, adFixture, { url: "" }),
+    items: [Object.assign({}, adFixture, { url: "" })],
+    t: tKey,
+  }),
+);
+check("adCard: 无 url 降级为不可点 div（不出空链接）", !adNoUrlHtml.includes("<a ") && adNoUrlHtml.includes("dph_adItemPlain"));
 check("client: 面板窄形态只放一个位（P3），不塞三个", /adFooter/.test(clientSource) && !/h\(AdCard, \{ item: adOf\("plugin-rail"\).*scope: "panel"/.test(clientSource));
 
 /* 设置两处的渲染：一个行（通用）一个页（插件页签） */
