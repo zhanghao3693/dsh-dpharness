@@ -3401,5 +3401,32 @@ check("评价读路由: 非 GET 405", rvReadMethod.out.status === 405, rvReadMet
 
 delete process.env.DPH_REVIEWS;
 
+/* 稳定性规避卡（2026-12-26）：静态清单，仅复用 plugin_hub 埋点，不新增事件类型 */
+check(
+  "稳定性: 两处都注册（插件页 tab + 浮窗），标签同源",
+  (clientSource.match(/\{ value: "stability", label: t\("stability\.tab"\) \}/g) || []).length === 2,
+  String((clientSource.match(/\{ value: "stability", label: t\("stability\.tab"\) \}/g) || []).length) + " 处",
+);
+check(
+  "稳定性: 视图在两处接线（定义 + 2 处引用）",
+  (clientSource.match(/h\(StabilityView,/g) || []).length === 2 && clientSource.includes("function StabilityView("),
+);
+const STAB_IDS = ["mac-host", "stream-retry", "sdk-stall", "mac-draft", "linux-lan", "win-update", "sys-mem"];
+check(
+  "稳定性: 7 条症状/规避文案中英两份齐全",
+  STAB_IDS.every((id) => ["t", "s", "f"].every((suffix) =>
+    (clientSource.match(new RegExp('"stability\\.' + id + '\\.' + suffix + '":', "g")) || []).length === 2)),
+  STAB_IDS.length + " 条 × 3 字段 × 2 语",
+);
+check(
+  "稳定性: 埋点复用站点已 ALLOWED 的 plugin_hub，不扩 EVENT_ALLOWLIST",
+  clientSource.includes('track("plugin_hub", { action: "stability_view"') &&
+    !indexSource.includes('"stability_view"'),
+);
+check(
+  "稳定性: 明示静态规避而非预测/自动修复",
+  clientSource.includes("不含预测或自动修复") && clientSource.includes("不作预测、不承诺自动修复"),
+);
+
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
 process.exit(failures === 0 ? 0 : 1);
