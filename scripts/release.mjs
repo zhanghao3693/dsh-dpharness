@@ -126,23 +126,6 @@ if (head !== remote) {
 }
 say(`main 与 origin/main 齐平（${head.slice(0, 7)}）。`);
 
-/* ---------- 3. 自测 ---------- */
-if (SKIP_TEST) say("\n（--no-test：跳过自测）");
-else {
-  step("跑自测 test-local.mjs（426 项）");
-  const res = run(process.execPath, ["test-local.mjs"], { capture: true, allowFail: true });
-  const out = (res.stdout || "") + (res.stderr || "");
-  const fails = out.split("\n").filter((l) => l.startsWith("FAIL"));
-  if (res.status !== 0 || fails.length) {
-    /* 没有 FAIL 行却非 0（例如缺 .dev/node_modules 里的 react）—— 直接吐输出尾部，
-       否则只剩一句「自测未通过」，排查得从头再来。 */
-    const detail = fails.length ? fails.slice(0, 10).join("\n") : out.trim().split("\n").slice(-15).join("\n");
-    die("自测未通过，不发版：\n" + (detail || "（无输出）"));
-  }
-  const pass = out.split("\n").filter((l) => l.startsWith("PASS")).length;
-  say(`自测通过（${pass} 项）。`);
-}
-
 /* ---------- 4. 三处版本一致 ---------- */
 step("核对三处版本");
 const idxRaw = fs.readFileSync(indexPath, "utf8");
@@ -179,6 +162,25 @@ function replaceOnce(file, pattern, replacement, label) {
 }
 replaceOnce(pkgPath, /"version":\s*"[^"]+"/, `"version": "${nextVer}"`, "package.json");
 replaceOnce(indexPath, /export const VERSION = "[^"]+";/, `export const VERSION = "${nextVer}";`, "lib/index.js");
+
+/* ---------- 3. 自测 ---------- */
+if (DRY || SKIP_TEST) say("\n（--dry-run 或 --no-test：跳过自测）");
+else {
+  step("跑自测 test-local.mjs（426 项）");
+  const res = run(process.execPath, ["test-local.mjs"], { capture: true, allowFail: true });
+  const out = (res.stdout || "") + (res.stderr || "");
+  const fails = out.split("\n").filter((l) => l.startsWith("FAIL"));
+  if (res.status !== 0 || fails.length) {
+    /* 没有 FAIL 行却非 0（例如缺 .dev/node_modules 里的 react）—— 直接吐输出尾部，
+       否则只剩一句「自测未通过」，排查得从头再来。 */
+    const detail = fails.length ? fails.slice(0, 10).join("\n") : out.trim().split("\n").slice(-15).join("\n");
+    die("自测未通过，不发版：\n" + (detail || "（无输出）"));
+  }
+  const pass = out.split("\n").filter((l) => l.startsWith("PASS")).length;
+  say(`自测通过（${pass} 项）。`);
+}
+
+
 
 /* ---------- 6. 打包自检（专防 0.6.3 那种漏文件事故） ---------- */
 step("打包自检（npm pack + 依赖完整性）");
