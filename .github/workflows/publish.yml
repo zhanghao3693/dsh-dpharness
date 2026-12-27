@@ -129,7 +129,7 @@ jobs:
               console.log("::warning::DPH_DASHBOARD_TOKEN 未配置，跳过官网刷新回调");
               return;
             }
-            for (let i = 1; i <= 3; i++) {
+            for (let i = 1; i <= 8; i++) {
               try {
                 const res = await fetch(url, {
                   method: "POST",
@@ -144,9 +144,9 @@ jobs:
               } catch (err) {
                 console.log(`attempt ${i} error: ${err.message}`);
               }
-              if (i < 3) await sleep(10000);
+              if (i < 8) await sleep(20000);
             }
-            console.log("::warning::官网回调 3 次后未确认到目标版本（npm 发版本身不受影响），请人工补刷官网单插件");
+            console.log("::warning::官网回调 8 次（约 3 分钟，覆盖 npm /latest CDN 缓存滞后）后仍未确认到目标版本（npm 发版本身不受影响），请人工补刷官网单插件");
             process.exit(1);
           })();
           NODE
