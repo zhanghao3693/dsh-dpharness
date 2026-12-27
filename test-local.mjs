@@ -2360,8 +2360,10 @@ check(
    「装了没启用」是实装验证率最大的漏点。这条提醒必须：① 只在真需要重启时出现；
    ② 跨视图/跨会话持久；③ 重启发生后改口说「已生效」，不继续催。 */
 check(
-  "client: 只有本地通道且真改了 profile 才记「待重启」（市场通道热挂载不记；same/none 版本没动也不记）",
-  /if \(!done\.market && done\.changed\) \{/.test(clientSource) && /markRestartPending\(item\.nameZh \|\| item\.name \|\| target\)/.test(clientSource),
+  "client: 只有本地真改且 HMR 未确认 applied 才记「待重启」（applied 免重启不记）",
+  /const needsRestart = Boolean\(done\.ok && !done\.market && done\.changed && !hotApplied\);/.test(clientSource) &&
+    /if \(needsRestart\) \{[\s\S]{0,160}?markRestartPending\(item\.nameZh/.test(clientSource) &&
+    (clientSource.match(/markRestartPending\(item\.nameZh \|\| item\.name \|\| target\)/g) || []).length === 2,
 );
 check(
   "client: 待重启落 localStorage 且合并去重（连装几个只出一条，名字不重复）",
@@ -3487,6 +3489,60 @@ check(
     bsetUsedKeys.every((k) => bsetI18nKeys.includes(k)) &&
     bsetI18nKeys.every((k) => clientDicts.dpharness.zh[k] && clientDicts.dpharness.en[k] && /[\u4e00-\u9fff]/.test(clientDicts.dpharness.zh[k])),
   `defined=${bsetI18nKeys.length}, used=${bsetUsedKeys.length}`,
+);
+
+/* --- 2026-12-27 HMR 免重启判定：resolveApplyVerdict 真实异步执行 --- */
+check(
+  "HMR 判定: 无 hmr 服务时回退 restart-required / no-hmr（老宿主保守不谎报）",
+  JSON.stringify(await host.resolveApplyVerdict(null)) === JSON.stringify({ state: "restart-required", reason: "no-hmr" }) &&
+    JSON.stringify(await host.resolveApplyVerdict({ get: () => undefined })) === JSON.stringify({ state: "restart-required", reason: "no-hmr" }),
+);
+{
+  let inExclusive = false;
+  const fakeHostCtx = { get: (k) => k === "hmr" ? {
+    runExclusive: async (fn) => { inExclusive = true; try { return await fn(); } finally { inExclusive = false; } },
+    reconcileProfile: async () => {
+      if (!inExclusive) throw new Error("called outside runExclusive");
+      return { pending: [], warnings: [] };
+    },
+  } : undefined };
+  const v = await host.resolveApplyVerdict(fakeHostCtx);
+  check("HMR 判定: reconcileProfile 在 runExclusive 内跑且无 pending/restartReason ⇒ applied",
+    inExclusive === false && v.state === "applied" && v.reason === null, JSON.stringify(v));
+}
+{
+  const mk = (res) => ({ get: () => ({ runExclusive: (fn) => fn(), reconcileProfile: async () => res }) });
+  const vRr = await host.resolveApplyVerdict(mk({ pending: [], restartReason: "package-moved" }));
+  const vPend = await host.resolveApplyVerdict(mk({ pending: [{ url: "file:///x.js" }] }));
+  const vWeird = await host.resolveApplyVerdict(mk({ pending: [], restartReason: "BAD_STRING<script>" }));
+  check("HMR 判定: restartReason / pending 非空 ⇒ restart-required 且原因只出闭集枚举",
+    vRr.state === "restart-required" && vRr.reason === "package-moved" &&
+      vPend.state === "restart-required" && vPend.reason === "module-comparison" &&
+      vWeird.state === "restart-required" && vWeird.reason === "unconfirmed",
+    JSON.stringify([vRr, vPend, vWeird]));
+}
+{
+  const throwingCtx = { get: () => ({ runExclusive: async () => { throw new Error("boom /secret/path"); }, reconcileProfile: async () => ({}) }) };
+  const timeoutCtx = { get: () => ({ runExclusive: (fn) => fn(), reconcileProfile: () => new Promise(() => {}) }) };
+  const t0 = Date.now();
+  const vErr = await host.resolveApplyVerdict(throwingCtx);
+  const vTo = await host.resolveApplyVerdict(timeoutCtx, 30);
+  check("HMR 判定: 抛错与超时均回退 restart-required/unconfirmed，且超时不死等",
+    vErr.state === "restart-required" && vErr.reason === "unconfirmed" &&
+      vTo.state === "restart-required" && vTo.reason === "unconfirmed" && Date.now() - t0 < 1000,
+    JSON.stringify([vErr, vTo, Date.now() - t0]));
+}
+check(
+  "client: job 透传 apply 与 hotApplied；批量 restartNeeded 与卸载/安装横幅均尊重热生效结论",
+  /apply: job\.apply \|\| null/.test(clientSource) &&
+    (clientSource.match(/result\.via === "local" && result\.needsRestart/g) || []).length === 2 &&
+    /const needsRestart = outcome === "changed" && job\.phase === "okLocal" && !job\.hotApplied;/.test(clientSource) &&
+    /job\.hotApplied \? t\("updates\.removedHot"\)/.test(clientSource),
+);
+check(
+  "client: 免重启提示文案中英两份齐全",
+  Boolean(clientDicts.dpharness.zh["install.okHot"] && clientDicts.dpharness.en["install.okHot"] &&
+    clientDicts.dpharness.zh["updates.removedHot"] && clientDicts.dpharness.en["updates.removedHot"]),
 );
 
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
