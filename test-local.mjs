@@ -3430,11 +3430,11 @@ check(
 
 /* 防回归（0.10.11 真实事故）：const viewBtn 引用 fullName，放在 const fullName 前会触发 TDZ ReferenceError 致整面板白屏 */
 const viewBtnPos = clientSource.indexOf("const viewBtn =");
-const cardFullNamePos = clientSource.indexOf('const fullName = typeof item.fullName === "string"');
+const cardFullNamePos = viewBtnPos > 0 ? clientSource.lastIndexOf('const fullName =', viewBtnPos) : -1;
 check(
-  "看图 viewBtn 声明必须在卡片 fullName 之后（防 TDZ 白屏）",
-  viewBtnPos > 0 && cardFullNamePos > 0 && viewBtnPos > cardFullNamePos,
-  `viewBtn@${viewBtnPos}, fullName@${cardFullNamePos}`,
+  "看图 viewBtn 声明必须紧邻卡片 fullName 之后（防 TDZ 白屏）",
+  viewBtnPos > 0 && cardFullNamePos > 0 && viewBtnPos > cardFullNamePos && viewBtnPos - cardFullNamePos < 1200,
+  `viewBtn@${viewBtnPos}, prevFullName@${cardFullNamePos}`,
 );
 
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);

@@ -64,8 +64,13 @@ function run(cmd, args = [], opts = {}) {
     encoding: "utf8",
     stdio: opts.capture ? ["ignore", "pipe", "pipe"] : "inherit",
     env: process.env,
+    timeout: opts.timeout || undefined,
   });
-  if (res.error) die(`${cmd} 无法执行：${res.error.message}`);
+  // allowFail 时把超时/子进程错误当成普通失败返回，让上层走备用通道，而不是直接 die
+  if (res.error) {
+    if (opts.allowFail) return { ...res, status: -1 };
+    die(`${cmd} 无法执行：${res.error.message}`);
+  }
   if (res.status !== 0) {
     if (opts.allowFail) return res;
     die(`${cmd} ${args.join(" ")} 退出码 ${res.status}${opts.capture ? "\n" + (res.stderr || "") : ""}`);
@@ -114,17 +119,28 @@ if (others.length) {
 if (allowed.length) say("提示：lib/changelog.js 有未提交改动，将随本次发版一起提交。");
 else say("工作区干净。");
 
-/* ---------- 2. 分支与远端 ---------- */
+const originUrl = capture("git", ["remote", "get-url", "origin"]);
+const repoSlug = (originUrl.match(/github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/) || [])[1];
+if (!repoSlug) die("无法从 origin URL 解析 owner/repo：" + originUrl);
+
+/* ---------- 2. 分支与远端（优先 gh api 走 api.github.com，绕开 github.com 代理断流） ---------- */
 step("检查分支与远端");
 const branch = capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
 if (branch !== "main") die(`当前在 ${branch}，发版必须在 main。`);
-run("git", ["fetch", "origin", "main", "--quiet"]);
 const head = capture("git", ["rev-parse", "HEAD"]);
-const remote = capture("git", ["rev-parse", "origin/main"]);
-if (head !== remote) {
-  die(`本地 main (${head.slice(0, 7)}) 与 origin/main (${remote.slice(0, 7)}) 不一致，先推齐再发。`);
+let remote = "";
+const apiRef = run("gh", ["api", `repos/${repoSlug}/git/ref/heads/main`, "--jq", ".object.sha"], { capture: true, allowFail: true, timeout: 15000 });
+if (apiRef.status === 0 && /^[0-9a-f]{40}/.test(apiRef.stdout.trim())) {
+  remote = apiRef.stdout.trim();
+  if (remote === head) run("git", ["update-ref", "refs/remotes/origin/main", head]);
+} else {
+  run("git", ["fetch", "origin", "main", "--quiet"], { allowFail: true, timeout: 15000 });
+  remote = capture("git", ["rev-parse", "origin/main"]);
 }
-say(`main 与 origin/main 齐平（${head.slice(0, 7)}）。`);
+if (head !== remote) {
+  die(`本地 main (${head.slice(0, 7)}) 与远端 main (${remote.slice(0, 7)}) 不一致，先推齐再发。`);
+}
+say(`main 与远端齐平（${head.slice(0, 7)}，已核验）。`);
 
 /* ---------- 4. 三处版本一致 ---------- */
 step("核对三处版本");
@@ -241,20 +257,15 @@ if (DRY) {
   say(`已提交并打 tag ${tag}。`);
 }
 
-/* ---------- 8. push main + tag（git 直连失败自动回退 Git Data API） ---------- */
-const originUrl = capture("git", ["remote", "get-url", "origin"]);
-const repoSlug = (originUrl.match(/github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/) || [])[1];
-if (!repoSlug) die("无法从 origin URL 解析 owner/repo：" + originUrl);
-
+/* ---------- 8. push main + tag（git 20 秒不通自动回退 Git Data API） ---------- */
 step("推送到远端");
-if (DRY) say(`[dry-run] git push origin main && git push origin ${tag}（失败回退 push-via-api.py）`);
+if (DRY) say(`[dry-run] git push origin main && git push origin ${tag}（20s 超时/失败回退 push-via-api.py）`);
 else if (SKIP_PUSH) say("（--skip-push：跳过 push）");
 else {
-  const pMain = run("git", ["push", "origin", "main"], { allowFail: true });
-  const pTag = run("git", ["push", "origin", tag], { allowFail: true });
+  const pMain = run("git", ["push", "origin", "main"], { allowFail: true, timeout: 20000 });
+  const pTag = run("git", ["push", "origin", tag], { allowFail: true, timeout: 20000 });
   if (pMain.status !== 0 || pTag.status !== 0) {
-    say("git push 直连未全成功，回退 Git Data API（scripts/push-via-api.py）…");
-    run("git", ["fetch", "origin", "main", "--quiet"], { allowFail: true });
+    say("git push 直连超时或未全成功，回退 Git Data API（scripts/push-via-api.py）…");
     run("python3", ["scripts/push-via-api.py", "--tag", tag]);
   }
   // 只读复核远端 ref 真实指向本次 HEAD（「执行了」≠「推上去了」）
