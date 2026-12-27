@@ -23,7 +23,7 @@ on:
 
 permissions:
   id-token: write # OIDC 必需
-  contents: read
+  contents: write # 发 npm 后自动创建/更新 GitHub Release（详情页「最近更新」主数据源）
 
 jobs:
   publish:
@@ -72,3 +72,38 @@ jobs:
           echo "published version:"
           npm view dsh-dpharness version
           npm view dsh-dpharness dist-tags.latest
+
+      # 正文取自权威源 lib/changelog.js（与面板更新日志同源，不写实现细节）。
+      # 对已存在的远端 tag 建 Release 走 REST API，不会重新推 tag、不会二次触发本 workflow。
+      # 幂等：同名 Release 已存在时 gh release edit 覆盖正文，重跑 workflow 不会失败。
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PKG_VER=$(node -p "require('./package.json').version")
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${PKG_VER}"
+          fi
+          export REL_TAG="$TAG"
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { CHANGELOG } from "./lib/changelog.js";
+            const version = JSON.parse(fs.readFileSync("./package.json", "utf8")).version;
+            const entry = CHANGELOG.find((e) => e.version === version);
+            if (!entry) { console.error("CHANGELOG 缺少版本 " + version); process.exit(1); }
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/rel-title.txt", `${process.env.REL_TAG} — ${entry.title || "更新日志"}`);
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/rel-notes.md", (entry.items || []).map((x) => "- " + x).join("\n") + `\n\n原始发布日期：${entry.date}\n`);
+          '
+          TITLE=$(cat "$RUNNER_TEMP/rel-title.txt")
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$RUNNER_TEMP/rel-notes.md"
+          else
+            EXTRA=()
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" >/dev/null 2>&1; then
+              EXTRA+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$RUNNER_TEMP/rel-notes.md" "${EXTRA[@]}"
+          fi
