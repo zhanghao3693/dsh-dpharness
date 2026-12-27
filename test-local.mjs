@@ -1491,7 +1491,7 @@ const clientSrcTags = fs.readFileSync(new URL("./lib/client.js", import.meta.url
 /* v0.5.0：入口由 3 个变 5 个 —— 新增的两个是**设置槽位**。
    v0.10.4：再增 plugins.tab（宿主 0.3.0-rc.4 移除了 settings.plugins.tab，
    新入口承接目录与完整设置页；老设置槽保留以兼容老宿主）。 */
-check("client: 注册六个入口", slotNames.length === 6, slotNames.join(", "));
+check("client: 注册七个入口（含详情页设置 plugins.bundle.settings）", slotNames.length === 7, slotNames.join(", "));
 check("client: 含页签", !!registered["conversation.view"]);
 check("client: 含「插件」页标签", !!registered["plugins.tab"]);
 check(
@@ -3435,6 +3435,58 @@ check(
   "看图 viewBtn 声明必须紧邻卡片 fullName 之后（防 TDZ 白屏）",
   viewBtnPos > 0 && cardFullNamePos > 0 && viewBtnPos > cardFullNamePos && viewBtnPos - cardFullNamePos < 1200,
   `viewBtn@${viewBtnPos}, prevFullName@${cardFullNamePos}`,
+);
+
+/* --- 2026-12-27 方案②：插件详情页「设置」区（plugins.bundle.settings） --- */
+const bsetReg = registered["plugins.bundle.settings"];
+check(
+  "详情设置槽: 已注册 plugins.bundle.settings（id=dpharness, order=10）",
+  !!bsetReg && bsetReg.options.id === "dpharness" && bsetReg.options.order === 10 && typeof bsetReg.view === "function",
+  bsetReg ? JSON.stringify(bsetReg.options) : "missing",
+);
+check(
+  "详情设置槽: 非本包 bundle / row 页 / 缺 subject 一律返回 null（守宿主契约）",
+  renderToStaticMarkup(react.createElement(bsetReg.view, { subject: { kind: "bundle", pkg: { name: "other-plugin" } } })) === "" &&
+    renderToStaticMarkup(react.createElement(bsetReg.view, { subject: { kind: "row", pkg: { name: "dsh-dpharness" } } })) === "" &&
+    renderToStaticMarkup(react.createElement(bsetReg.view, {})) === "",
+);
+const bsetHtml = renderToStaticMarkup(react.createElement(bsetReg.view, {
+  subject: { kind: "bundle", pkg: { name: "dsh-dpharness" } },
+}));
+check(
+  "详情设置槽: 本包渲染完整设置区（开关/复位位置/忽略管理/本地摘要），无营销卡与大标题重复",
+  bsetHtml.includes("dph_bset") &&
+    ["settings.float", "settings.daily", "settings.check", "settings.telemetry", "set.posReset", "set.ignoreTitle", "set.localSummary", "settings.reset"]
+      .every((k) => bsetHtml.includes(k)) &&
+    !bsetHtml.includes("dph_joinInSet") && !bsetHtml.includes("dph_setTitle"),
+  bsetHtml.slice(0, 120),
+);
+check(
+  "详情设置槽: 纯函数 summarizeLocalPrefs 计数与排序准确（fav 为数组、ignore 为字典）",
+  JSON.stringify(client.summarizeLocalPrefs({ fav: [{ pkg: "a" }], ignore: { "p-b": "2.0.0", "p-a": "1.0.0" } })) ===
+    JSON.stringify({ favCount: 1, ignoreCount: 2, ignoredEntries: [{ pkg: "p-a", version: "1.0.0" }, { pkg: "p-b", version: "2.0.0" }] }) &&
+    JSON.stringify(client.summarizeLocalPrefs(null)) === JSON.stringify({ favCount: 0, ignoreCount: 0, ignoredEntries: [] }),
+);
+/* 真跑 resetFloatPos：必须写 DEFAULT_POS 到 localStorage 并上报可解析的 plugin_hub 事件 */
+localStorage.setItem("dph-hub-pos", JSON.stringify({ right: 420, bottom: 33 }));
+hubCalls.length = 0;
+client.resetFloatPos("bset");
+await tick();
+const posEvents = hubEvents().filter((e) => e.detail && e.detail.action === "pos_reset");
+check(
+  "详情设置槽: 复位位置真写 localStorage DEFAULT_POS 且上报 pos_reset（scope=bset 不被 12 字截断）",
+  localStorage.getItem("dph-hub-pos") === JSON.stringify({ right: 16, bottom: 108 }) &&
+    posEvents.length === 1 && posEvents[0].detail.scope === "bset",
+  localStorage.getItem("dph-hub-pos"),
+);
+const bsetI18nKeys = [...new Set([...clientSource.matchAll(/"(set\.[a-zA-Z]+)":/g)].map((m) => m[1]))];
+const bsetUsedKeys = [...new Set([...clientSource.matchAll(/t\("(set\.[a-zA-Z]+)"\)/g)].map((m) => m[1]))];
+check(
+  "详情设置槽: 全部 15 个 set.* 文案 key 中英齐全、中文非 ASCII 且调用点都有定义",
+  bsetI18nKeys.length === 15 &&
+    bsetUsedKeys.every((k) => bsetI18nKeys.includes(k)) &&
+    bsetI18nKeys.every((k) => clientDicts.dpharness.zh[k] && clientDicts.dpharness.en[k] && /[\u4e00-\u9fff]/.test(clientDicts.dpharness.zh[k])),
+  `defined=${bsetI18nKeys.length}, used=${bsetUsedKeys.length}`,
 );
 
 console.log(`\n${failures === 0 ? "全部通过" : failures + " 项失败"}`);
