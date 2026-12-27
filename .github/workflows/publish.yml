@@ -67,6 +67,36 @@ jobs:
       - name: Publish
         run: npm publish
 
+      # npm 新版现在走异步处理队列：npm publish 返回 "+ pkg@ver" 后仍可能 3~7 分钟不可安装
+      # （2026-12-27 实测 0.10.14 耗时 7 分 08 秒）。在 registry /latest 真正给出该版本之前，
+      # 不建 GitHub Release、不回调官网 —— 防官网先露出装不上的版本与 release.mjs 对账误报。
+      - name: Wait for npm availability
+        run: |
+          node - <<'NODE'
+          const pkg = require("./package.json");
+          const expected = pkg.version;
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          (async () => {
+            const deadline = Date.now() + 12 * 60 * 1000;
+            let last = null;
+            while (Date.now() < deadline) {
+              try {
+                const url = `https://registry.npmjs.org/${pkg.name.replace("/", "%2F")}/latest?nocache=${Date.now()}`;
+                const r = await fetch(url, { cache: "no-store" });
+                if (r.ok) last = (await r.json()).version;
+              } catch {}
+              if (last === expected) {
+                console.log(`npm latest confirmed: ${last}`);
+                process.exit(0);
+              }
+              console.log(`waiting npm latest=${last} expected=${expected}…`);
+              await sleep(15000);
+            }
+            console.error(`npm version ${expected} still not served after 12 minutes (last latest=${last})`);
+            process.exit(1);
+          })();
+          NODE
+
       - name: Show result
         run: |
           echo "published version:"
