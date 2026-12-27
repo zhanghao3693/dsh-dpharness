@@ -3292,11 +3292,35 @@ check(
     /\.dph_tagRec\{color:#b45309;border-color:#f59e0b/.test(clientSource) &&
     /item\.tier === "core" \? " dph_cardRec"/.test(clientSource),
 );
+/* --- 自动升级（2026-12-27 PRD v0.1） ---
+   三条硬约束守在这里：默认 off（不能偷偷改 profile）、只在本机夜间窗口跑、
+   同一自然日只跑一次（否则 10 分钟一次的 tick 会反复重装同一批包）。 */
+check(
+  "自动升级: 默认 off —— 未设置偏好时 readAutoUpgrade 返回 off",
+  /const AUTO_UPGRADE_KEY = "dph-hub-auto-upgrade"/.test(clientSource) &&
+    /return value === "auto" \|\| value === "notify" \? value : "off";/.test(clientSource),
+);
+check(
+  "自动升级: 仅本机 03:00–05:00 窗口触发，且今日只跑一次",
+  /hour >= 3 && hour < 5/.test(clientSource) &&
+    /const AUTO_UPGRADE_DAY_KEY = "dph-hub-auto-upgrade-day"/.test(clientSource) &&
+    /if \(autoUpgradeDay\(\) === day\) return;/.test(clientSource),
+);
+check(
+  "自动升级: 偏好三档文案中英齐全（off/notify/auto）",
+  ["settings.autoUpg", "settings.autoUpgHint", "settings.autoUpgOff", "settings.autoUpgNotify", "settings.autoUpgAuto"]
+    .every((key) => (clientSource.match(new RegExp('"' + key.replace(/\./g, "\\.") + '"', "g")) || []).length >= 2),
+);
+check(
+  "自动升级: 埋点复用 plugin_hub，不新增事件类型",
+  /action: "auto_upgrade_batch"/.test(clientSource) &&
+    /action: "autoupgrade_set"/.test(clientSource) &&
+    /track\("plugin_hub"/.test(clientSource),
+);
 check(
   "视觉改版: chip 点击埋点 action=chip_click:<cat>，复用 plugin_hub 不新增 type",
   /action: "chip_click:" \+ c\.value/.test(clientSource) &&
-    /track\("plugin_hub"/.test(clientSource),
-);
+    /track\("plugin_hub"/.test(clientSource),);
 check(
   "视觉改版: chip 横向滚动不换行（浮窗 400px 硬约束）",
   /\.dph_catBar\{display:flex;gap:6px;overflow-x:auto/.test(clientSource) &&
