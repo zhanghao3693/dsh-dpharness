@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
- * dsh-dpharness 半自动发版（方案 A，2026-10-20 用户拍板）
+ * dsh-dpharness 一键三端发版（2026-12-27 重构，替代 2026-10-20 的半自动 stage 方案）
  *
- * 为什么是「半自动」而不是全自动：
- *   npm 对这个包强制走 staged publish + 2FA 人工授权（2026-10-16、10-19 两次实测，
- *   直发被政策拦成 403）。所以脚本只能把**不可逆动作之前**的所有手工活做掉：
- *   校验 → 改版本 → 打包自检 → 提交 → 打 tag → push → stage publish，
- *   最后一步 approve 必须你在浏览器点一次，脚本只负责把命令与编号打给你。
+ * 为什么废掉本地 stage publish：本仓已在 GitHub Actions 配置 npm Trusted Publishing（OIDC），
+ * 推 `v*` tag 会自动 npm publish（直发、无需 2FA），并在 npm 成功后自动建 GitHub Release、回调官网刷新。
+ * 旧脚本既推 tag 又在本地 stage publish，同一版本两条发布路径容易互相打架。现统一为单链路：
  *
- * 它**不会**：自动 approve、自动改 changelog 文案、自动覆盖未提交的改动。
+ *   本地校验/自测/打包自检 → 改三处版本 → 提交 + 打 tag → 推 main + tag 到 GitHub
+ *   → 等 GitHub Actions `publish` 完成（npm + GitHub Release + 官网回调）
+ *   → 只读核验 npm（registry.npmjs.org 官方源）、GitHub Release、官网最近更新三者一致才 exit 0。
+ *
+ * 它**不会**：自动改 changelog 文案（首条版本必须你提前写好）、自动 approve、自动覆盖未提交的改动，
+ * 也不会在 GitHub Actions 失败后替你重发 npm（已发布版本重发会被 registry 拒绝，需先查日志定性）。
  *
  * 用法：
  *   npm run release patch            # 0.6.4 → 0.6.5
@@ -31,6 +34,7 @@ import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const pkgPath = path.join(ROOT, "package.json");
+const pkgName = JSON.parse(fs.readFileSync(pkgPath, "utf8")).name;
 const indexPath = path.join(ROOT, "lib/index.js");
 const changelogPath = path.join(ROOT, "lib/changelog.js");
 
@@ -235,57 +239,113 @@ if (DRY) {
   say(`已提交并打 tag ${tag}。`);
 }
 
-/* ---------- 8. push ---------- */
+/* ---------- 8. push main + tag（git 直连失败自动回退 Git Data API） ---------- */
+const originUrl = capture("git", ["remote", "get-url", "origin"]);
+const repoSlug = (originUrl.match(/github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/) || [])[1];
+if (!repoSlug) die("无法从 origin URL 解析 owner/repo：" + originUrl);
+
 step("推送到远端");
-if (DRY) say(`[dry-run] git push origin main && git push origin ${tag}`);
+if (DRY) say(`[dry-run] git push origin main && git push origin ${tag}（失败回退 push-via-api.py）`);
 else if (SKIP_PUSH) say("（--skip-push：跳过 push）");
 else {
-  run("git", ["push", "origin", "main"]);
-  run("git", ["push", "origin", tag]);
-  say("main 与 tag 已推送。");
+  const pMain = run("git", ["push", "origin", "main"], { allowFail: true });
+  const pTag = run("git", ["push", "origin", tag], { allowFail: true });
+  if (pMain.status !== 0 || pTag.status !== 0) {
+    say("git push 直连未全成功，回退 Git Data API（scripts/push-via-api.py）…");
+    run("git", ["fetch", "origin", "main", "--quiet"], { allowFail: true });
+    run("python3", ["scripts/push-via-api.py", "--tag", tag]);
+  }
+  // 只读复核远端 ref 真实指向本次 HEAD（「执行了」≠「推上去了」）
+  const headSha = capture("git", ["rev-parse", "HEAD"]);
+  const remoteMain = capture("gh", ["api", `repos/${repoSlug}/git/ref/heads/main`, "--jq", ".object.sha"]);
+  const remoteTagCommit = capture("gh", ["api", `repos/${repoSlug}/commits/${tag}`, "--jq", ".sha"]);
+  if (remoteMain !== headSha || remoteTagCommit !== headSha) {
+    die(`远端 ref 与本地 HEAD 不一致：main=${remoteMain.slice(0, 8)} tagCommit=${remoteTagCommit.slice(0, 8)} local=${headSha.slice(0, 8)}`);
+  }
+  say(`main 与 tag 远端复核一致（${headSha.slice(0, 7)}）。`);
 }
 
-/* ---------- 9. npm 登录态 ---------- */
-step("检查 npm 登录态");
-const who = run("npx", ["npm@latest", "whoami"], { capture: true, allowFail: true });
-if (who.status !== 0) {
-  die(
-    "npm 未登录（本机旧 _authToken 会 401）。先执行：\n" +
-      "  printf 'dpharness\\n\\n' | script -q /tmp/npm-login.log npx npm@latest login --auth-type=web\n" +
-      "  浏览器完成授权后重跑本脚本（登录态约 5 分钟有效，尽量别拖）。"
-  );
-}
-say(`npm 账号：${(who.stdout || "").trim()}`);
-
-/* ---------- 10. stage publish ---------- */
-step("staged publish（最后一步 approve 需要你点 2FA）");
+/* ---------- 9. 等 GitHub Actions publish（npm 直发 + Release + 官网回调） ---------- */
+step("等待 GitHub Actions 完成 npm / GitHub / 官网同步");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let runId = null;
 if (DRY) {
-  say("[dry-run] script -q /tmp/dsh-release-stage.log npx npm@latest stage publish");
+  say(`[dry-run] gh run list --workflow publish.yml --branch ${tag} → gh run watch`);
+} else if (SKIP_PUSH) {
+  say("（--skip-push：跳过远端 Actions 等待与三端核验）");
 } else {
-  /* 必须用 script 造伪终端：npm 的 stage 命令在非 TTY 下端输出会被 spinner 吞掉 */
-  const stageRes = run("script", ["-q", "/tmp/dsh-release-stage.log", "npx", "npm@latest", "stage", "publish"], { allowFail: true });
-  if (stageRes.status !== 0) die("stage publish 失败，看 /tmp/dsh-release-stage.log");
-  say("已提交 staged 版本。");
+  const headSha = capture("git", ["rev-parse", "HEAD"]);
+  // GitHub 为 tag push 建 workflow run 记录常有数秒延迟，按 headSha 精确匹配本次提交
+  for (let i = 0; i < 24 && !runId; i += 1) {
+    const listRes = run("gh", [
+      "run", "list", "--repo", repoSlug, "--workflow", "publish.yml",
+      "--branch", tag, "--event", "push", "--limit", "10",
+      "--json", "databaseId,headSha,status,conclusion",
+    ], { capture: true, allowFail: true });
+    if (listRes.status === 0) {
+      try {
+        const found = JSON.parse(listRes.stdout).find((r) => r.headSha === headSha);
+        if (found) runId = found.databaseId;
+      } catch { /* 下一轮重试 */ }
+    }
+    if (!runId) await sleep(5000);
+  }
+  if (!runId) {
+    die(`2 分钟内未查到 ${tag}（${headSha.slice(0, 8)}）触发的 publish.yml run。远端 tag 已推，请到 GitHub Actions 页面确认工作流是否被禁用或排队。`);
+  }
+  say(`已找到 Actions run #${runId}，等待完成…`);
+  const watch = run("gh", ["run", "watch", String(runId), "--repo", repoSlug, "--exit-status"], { allowFail: true });
+  if (watch.status !== 0) {
+    die(`GitHub Actions run #${runId} 未成功完成（退出码 ${watch.status}）。npm 若已发请勿重复发同版本，先查 run 日志看卡在哪一步。`);
+  }
+  say(`Actions run #${runId} 成功完成。`);
 }
 
-/* ---------- 11. 下一步指引 ---------- */
-step("下一步（人工，无法自动化）");
-say(`
-1) 确认 staged 版本状态（validating 阶段批不动，必须等它变成 staged）：
-     npx npm@latest stage list
+/* ---------- 10. 三端一致性只读对账 ---------- */
+step("三端一致性核验（npm 官方源 / GitHub Release / 官网最近更新）");
+if (DRY || SKIP_PUSH) {
+  say(DRY ? `[dry-run] 核验 registry.npmjs.org 与 GitHub Release、官网 /api/plugin-releases 均为 ${tag}` : "（已跳过远端核验）");
+} else {
+  let allOk = false;
+  let lastStatus = {};
+  for (let i = 0; i < 18 && !allOk; i += 1) {
+    // ① npm 官方源（明确不用镜像，防镜像滞后误判）
+    let npmVer = null;
+    try {
+      const r = await fetch(`https://registry.npmjs.org/${pkgName.replace("/", "%2F")}/latest`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8000),
+      });
+      if (r.ok) npmVer = (await r.json()).version || null;
+    } catch { /* 网络抖动下轮重试 */ }
 
-2) 拿到 id 后 approve，终端会打印一个 2FA 授权链接：
-     script -q /tmp/dsh-approve.log npx npm@latest stage approve <id>
-   在浏览器点授权。该链接约 5 分钟过期，超时会报 404 /-/v1/done，重来即可。
+    // ② GitHub Release（必须已建且带正文）
+    let ghRelOk = false;
+    try {
+      const rel = JSON.parse(capture("gh", ["api", `repos/${repoSlug}/releases/tags/${tag}`]));
+      ghRelOk = rel.tag_name === tag && !rel.draft && typeof rel.body === "string" && rel.body.trim().length > 0;
+    } catch { /* Release 尚未建 */ }
 
-3) 核验（成败只看 registry，不看终端有没有报错）：
-     npm view dsh-dpharness version
-     npm view dsh-dpharness dist-tags.latest
+    // ③ 官网公开只读接口首条 tag（带时间戳参数绕开 5 分钟缓存键）
+    let siteTag = null;
+    try {
+      const r = await fetch(
+        `https://dpharness.com/api/plugin-releases?fullName=${encodeURIComponent(repoSlug)}&limit=3&_ts=${Date.now()}`,
+        { cache: "no-store", signal: AbortSignal.timeout(8000) }
+      );
+      if (r.ok) siteTag = (await r.json()).releases?.[0]?.tag ?? null;
+    } catch { /* 官网请求失败下轮重试 */ }
 
-4) 站点侧数据有滞后：详情页版本号与 /v1/plugins 靠仓库扫描刷新，
-   必要时在后台对单插件点「只验这一个」推进。
-`);
+    lastStatus = { npm: npmVer, githubRelease: ghRelOk ? tag : "(未就绪或无正文)", siteRelease: siteTag };
+    allOk = npmVer === nextVer && ghRelOk && siteTag === tag;
+    if (!allOk) {
+      say(`第 ${i + 1}/18 轮未齐：${JSON.stringify(lastStatus)}`);
+      await sleep(10000);
+    }
+  }
 
-if (!DRY) {
-  say(`发版包已 stage。approve 之前 registry 上仍是 ${curVer}，别把终端输出当成功。`);
+  if (!allOk) {
+    die(`三端未在观察窗口内全部一致（末次读数 ${JSON.stringify(lastStatus)}）。npm 已发版本不会自动回滚，请查看哪一端落后后手动补刷。`);
+  }
+  say(`三端已全部一致：npm ${nextVer} / GitHub Release ${tag} / 官网最近更新首条 ${tag}。`);
 }
