@@ -1262,6 +1262,62 @@ check(
   host.sortUpdates([{ name: "b", outdated: false }, { name: "a", outdated: null }, { name: "c", outdated: true }]).map((e) => e.name + ":" + e.outdated).join(", "),
 );
 
+/* 依附子包归并（2027-01-02 简案 §2.2）：判据纯 manifest、保守 —— 正例与反例都要有 */
+{
+  const gdir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-att-"));
+  function gfixture(name, payload) {
+    const dir = path.join(gdir, "node_modules", name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(payload));
+  }
+  gfixture("dsh-free-search", { version: "1.8.15", description: "host", dsh: { bundle: { patch: "./cordis.patch.yml" }, client: { platform: "web" } } });
+  gfixture("dsh-free-search-engine-aliyun", { version: "0.1.0", description: "Aliyun engine", dsh: { freeSearch: "./lib/aliyun.js" } });
+  gfixture("dsh-free-search-research-deepresearch", { version: "0.2.1", description: "Deep research", dsh: { freeResearch: "./lib/provider.js" } });
+  gfixture("solo-ext", { version: "0.1.0", description: "orphan ext", dsh: { freeSearch: "./lib/solo.js" } });
+  /* 带 bundle 的完整插件永远不会被当成子包（即使名字以宿主为前缀） */
+  gfixture("dsh-free-search-helper", { version: "1.0.0", description: "full plugin", dsh: { bundle: { patch: "./cordis.patch.yml" } } });
+  const rows = ["dsh-free-search", "dsh-free-search-engine-aliyun", "dsh-free-search-research-deepresearch", "solo-ext", "dsh-free-search-helper"].map((name) => ({ name, info: host.readInstalled(name, gdir) }));
+  const ali = host.readInstalled("dsh-free-search-engine-aliyun", gdir);
+  check(
+    "readInstalled: 依附子包（dsh 只有 hook 键、无 bundle/client）→ standalone=false + hooks 非空",
+    ali.standalone === false && ali.hooks.join(",") === "freeSearch" && ali.plugin === true,
+    JSON.stringify(ali),
+  );
+  check(
+    "readInstalled: 完整插件（有 bundle/client）→ standalone=true 且 hooks 为空",
+    host.readInstalled("dsh-free-search", gdir).standalone === true && host.readInstalled("dsh-free-search", gdir).hooks.length === 0,
+  );
+  const merged = host.groupAttachments(rows);
+  check(
+    "groupAttachments: 同前缀子包归给已装宿主；带 bundle 的不算子包；无宿主的 hook 包不归并",
+    merged.hostOf.get("dsh-free-search-engine-aliyun") === "dsh-free-search"
+      && merged.hostOf.get("dsh-free-search-research-deepresearch") === "dsh-free-search"
+      && !merged.hostOf.has("dsh-free-search-helper")
+      && !merged.hostOf.has("solo-ext")
+      && (merged.subsOf.get("dsh-free-search") || []).length === 2,
+    JSON.stringify({ hostOf: [...merged.hostOf], subsOf: [...merged.subsOf] }),
+  );
+  const noHost = host.groupAttachments(rows.filter((row) => row.name !== "dsh-free-search"));
+  check("groupAttachments: 宿主没装 → 不归并（保持独立行，不藏包）", noHost.hostOf.size === 0 && noHost.subsOf.size === 0, JSON.stringify([...noHost.hostOf]));
+  const pref = host.groupAttachments([
+    { name: "dsh-free", info: { standalone: true, hooks: [] } },
+    { name: "dsh-free-search", info: { standalone: true, hooks: [] } },
+    { name: "dsh-free-search-engine-aliyun", info: { standalone: false, hooks: ["freeSearch"] } },
+  ]);
+  check(
+    "groupAttachments: 多个前缀命中取最长（归给 dsh-free-search，不是 dsh-free）",
+    pref.hostOf.get("dsh-free-search-engine-aliyun") === "dsh-free-search" && !pref.subsOf.has("dsh-free"),
+    JSON.stringify([...pref.hostOf]),
+  );
+  check(
+    "ATTACHMENT_LABELS: 12 个子包有中文模板名（只拼「厂商 · 功能」，不翻译描述）",
+    Object.keys(host.ATTACHMENT_LABELS).length === 12
+      && /搜索适配$/.test(host.ATTACHMENT_LABELS["dsh-free-search-engine-aliyun"] || "")
+      && /研究扩展$/.test(host.ATTACHMENT_LABELS["dsh-free-search-research-deepresearch"] || ""),
+  );
+  fs.rmSync(gdir, { recursive: true, force: true });
+}
+
 /* 路由：只让镜像认得本插件 → self 可判定，已装插件全部落在「查不到」而不是「已最新」 */
 npmVersions.set("dsh-dpharness", "9.9.9");
 const upRoute = mockRes();
@@ -1628,6 +1684,59 @@ check("footer: 收起时只有单字标记", footRail.includes("dph_lbOff") && !
 
 const overlayHtml = renderToStaticMarkup(react.createElement(registered["shell.overlay"].view, {}));
 check("overlay: 默认收起为胶囊", overlayHtml.includes("dph_pill"), overlayHtml.slice(0, 90));
+
+/* --- 2027-01-02 呈现收口：更新行真渲染一次（标签收口 + 子包折叠区 + orphan 说明） --- */
+{
+  const tZhRow = (key) => (clientDicts.dpharness && clientDicts.dpharness.zh && clientDicts.dpharness.zh[key]) || key;
+  const rowRender = client.makeUpdateRow(tZhRow);
+  const nowMs = Date.now();
+  const hostItem = {
+    name: "dsh-free-search", nameZh: "免费搜索插件", note: "多引擎搜索与抓取",
+    tier: "core", usage: { measurable: true, calls: 26, lastUsedMs: nowMs, sessions: 3, tools: [] },
+    current: "1.8.15", latest: "1.8.15", outdated: false,
+    attachments: {
+      count: 2, outdated: 1,
+      items: [
+        { name: "dsh-free-search-engine-aliyun", label: "阿里云百炼 · 搜索适配", current: "0.1.0", latest: "0.1.0", outdated: false, upgrade: "dsh plugin --profile desktop add dsh-free-search-engine-aliyun@0.1.0" },
+        { name: "dsh-free-search-research-deepresearch", label: "Deep Research · 研究扩展", current: "0.2.1", latest: "0.3.0", outdated: true, upgrade: "dsh plugin --profile desktop add dsh-free-search-research-deepresearch@0.3.0" },
+      ],
+    },
+  };
+  const hostHtml = renderToStaticMarkup(react.createElement(() => rowRender(hostItem, "h", "", "", () => {}, true)));
+  check(
+    "更新行 SSR: 宿主行显示 core 标签 + 含子包摘要 + 折叠区标题",
+    hostHtml.includes("核心在用") && hostHtml.includes("含可选子包 2 个 · 1 个可升级") && hostHtml.includes("<details") && hostHtml.includes("可选子包 2 个（随宿主一并管理）"),
+    hostHtml.slice(0, 160),
+  );
+  check(
+    "更新行 SSR: 子包行用中文模板名与包名，不挂「未汉化」标签；有更新的子包带升级动作",
+    hostHtml.includes("阿里云百炼 · 搜索适配") && hostHtml.includes("Deep Research · 研究扩展")
+      && !hostHtml.includes("未汉化") && !hostHtml.includes("label.untranslated")
+      && hostHtml.includes("v0.2.1 → v0.3.0"),
+    hostHtml.slice(0, 400),
+  );
+  const unItem = {
+    name: "some-ui-plugin", nameZh: "某界面插件", note: "只有界面，不注册工具",
+    tier: "unmeasurable", usage: { measurable: false, calls: 0, sessions: 0, lastUsedMs: null, tools: [] },
+    current: "1.0.0", latest: "1.0.0", outdated: false,
+  };
+  const unHtml = renderToStaticMarkup(react.createElement(() => rowRender(unItem, "u", "", "", () => {}, true)));
+  check(
+    "更新行 SSR: 无法度量插件不再挂「无法度量」标签与「（被动型）」解释句",
+    !unHtml.includes("无法度量") && !unHtml.includes("被动型") && unHtml.includes("某界面插件") && unHtml.includes("卸载"),
+    unHtml.slice(0, 200),
+  );
+  const orphanHtml = renderToStaticMarkup(react.createElement(() => rowRender({
+    name: "solo-ext", note: "orphan ext", nameZh: "", tier: "unmeasurable",
+    usage: { measurable: false, calls: 0, sessions: 0, lastUsedMs: null, tools: [] },
+    current: "0.1.0", latest: "0.1.0", outdated: false, orphan: true,
+  }, "o", "", "", () => {}, true)));
+  check(
+    "更新行 SSR: 有 hook 但无宿主的包保持独立行并说明原因",
+    orphanHtml.includes("依附子包，但未检测到宿主插件；按独立插件保留"),
+    orphanHtml.slice(0, 200),
+  );
+}
 
 const clientSource = fs.readFileSync(new URL("./lib/client.js", import.meta.url), "utf8");
 check("client: 安装优先走 dshmarket 路由", clientSource.includes('"/dsh-market/install"') && clientSource.includes('"/dsh-market/status"'));
@@ -2352,7 +2461,10 @@ check("client: 批量完成后给重启出口（本地通道要重启才生效�
 check("client: 自插件也算进批量（用户在意的是「一共几个」）", /if \(self\.outdated === true && self\.name && !isIgnored\(self\)\) outgoing\.unshift/.test(clientSource));
 check(
   "client: 批量升级必须跳过「忽略此版本」的项（否则忽略只藏了行内按钮、批量照样把它升上去）",
-  /\.filter\(\(item\) => item\.outdated === true && !isIgnored\(item\)\)/.test(clientSource),
+  /function outgoingTargets\(rows\)/.test(clientSource)
+    && /if \(item\.outdated === true && !isIgnored\(item\)\)/.test(clientSource)
+    && /if \(att\.outdated !== true \|\| isIgnored\(att\)\) return;/.test(clientSource)
+    && /const outgoing = outgoingTargets\(rows\)/.test(clientSource),
 );
 
 /* --- v0.5.0 安装后引导：待重启横幅（2026-10-13）---
@@ -2767,6 +2879,45 @@ check(
 check(
   "host: 会话扫描跳过 sessions.bak-* 备份目录（避免重复解析）",
   /if \(slug\.name\.includes\("\.bak-"\)\) continue;/.test(fs.readFileSync(new URL("./lib/usage.js", import.meta.url), "utf8")),
+);
+check(
+  "client: 「无法度量」不再逐行挂标签/解释句（2027-01-02 呈现收口）",
+  /const showTier = tier === "core" \|\| tier === "common"/.test(clientSource)
+    && !/tier \? h\("span", \{ className: "dph_tag", key: "usage" \}/.test(clientSource)
+    && /if \(tier === "unknown" \|\| tier === "unmeasurable"\) return \[\];/.test(clientSource),
+);
+check(
+  "client: 使用汇总改为「可度量 m 个…其余 u 个未纳入度量」（中英同口径）",
+  /"usage\.summary": "近 \{d\} 天：可度量 \{m\} 个（核心 \{a\} · 常用 \{b\} · 偶尔 \{c\} · 可考虑清理 \{e\}）；其余 \{u\} 个未纳入度量"/.test(clientSource)
+    && /"usage\.summary": "Last \{d\} days: \{m\} measurable/.test(clientSource)
+    && /format\(t\("usage\.summary"\), \{ d: days, m: measurable, a: count\.core, b: count\.common, c: count\.occasional, e: count\.silent, u: rest \}\)/.test(clientSource),
+);
+check(
+  "client: 宿主行折叠可选子包（attachments），批量/自动升级/红点口径一致",
+  /function attachmentItemsOf\(item\)/.test(clientSource)
+    && /format\(t\("updates\.attachedTitle"\), \{ n: attachments\.length \}\)/.test(clientSource)
+    && /const outgoing = outgoingTargets\(rows\)/.test(clientSource)
+    && /outgoingTargets\(data\.plugins\)/.test(clientSource)
+    && /outgoingTargets\(data\.plugins\)\.forEach/.test(clientSource),
+);
+check(
+  "client: 子包行不渲染「未汉化」/tier 标签，可单独升级/卸载",
+  (() => {
+    const start = clientSource.indexOf("const attachmentRows = attachments.map");
+    const end = clientSource.indexOf('return h("div", { className: "dph_updItem" +', start);
+    const block = start >= 0 && end > start ? clientSource.slice(start, end) : "";
+    return block.length > 0
+      && !/label\.untranslated/.test(block)
+      && !/tierLabel\(/.test(block)
+      && /RemoveButton/.test(block)
+      && /verdictActions\(att/.test(block);
+  })(),
+);
+check(
+  "client: 子包折叠区文案中英各一份（attached/attachedOutdated/attachedTitle/orphanNote）",
+  ["updates.attached", "updates.attachedOutdated", "updates.attachedTitle", "updates.orphanNote"].every(
+    (key) => (clientSource.match(new RegExp('"' + key + '":', "g")) || []).length === 2,
+  ),
 );
 check(
   "client: 使用视图词条中英各一份",
